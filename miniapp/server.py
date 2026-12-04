@@ -121,7 +121,8 @@ class MiniApp:
                 if method != 'GET': raise APIError(404,'Табылмады.')
                 files = {'/':'index.html','/app.js':'app.js','/style.css':'style.css',
                          '/seasonal.css':'seasonal.css','/i18n.js':'i18n.js',
-                         '/assets/winter-bottle.webp':'assets/winter-bottle.webp'}
+                         '/assets/winter-bottle.webp':'assets/winter-bottle.webp',
+                         '/assets/winter-village.webp':'assets/winter-village.webp'}
                 if path in files: file = ROOT / 'static' / files[path]
                 elif path in ('/assets/with-handle.png','/assets/without-handle.png'):
                     file = ROOT.parent / 'assets' / 'bottles' / path.rsplit('/',1)[-1]
@@ -142,7 +143,7 @@ class MiniApp:
 
     def api(self,s,user,method,path,query,data):
         uid = user['id']
-        roles = ['customer'] + [role for role in ('admin','courier') if s.has_role(uid,role)]
+        roles = [role for role in ('admin','courier') if s.has_role(uid,role)] or ['customer']
         if path == '/api/me' and method == 'GET':
             profile = s.user(uid)
             return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles,
@@ -161,6 +162,7 @@ class MiniApp:
             if 'admin' not in roles: raise APIError(403,'Рухсат жоқ.')
             return {'couriers':[dict(r) for r in s.db.execute("SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name FROM staff_roles r LEFT JOIN users u ON u.user_id=r.user_id WHERE role='courier'")]}
         if path == '/api/orders' and method=='POST':
+            if 'customer' not in roles: raise APIError(403, 'Хызметкерлерге мийдар сыпатында буйыртпа бериўге рухсат жоқ.')
             clean = checkout(data)
             digest = hashlib.sha256(json.dumps(clean,sort_keys=True).encode()).hexdigest()
             with s.db:

@@ -74,7 +74,7 @@ class MiniAppTests(unittest.TestCase):
     def test_full_delivery_flow_and_ownership(self):
         oid=self.create()
         endpoint=f'/api/orders/{oid}'
-        self.assertEqual(self.call('/api/orders',uid=4)[1]['orders'],[])
+        self.assertEqual(self.call('/api/orders?view=courier',uid=4)[1]['orders'],[])
         self.assertEqual(self.call('/api/orders?view=admin')[0],403)
         self.assertEqual(self.call(endpoint+'/accept',{})[0],403)
         self.assertEqual(self.call(endpoint+'/accept',{},uid=2)[0],200)
@@ -88,6 +88,13 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual((record['item_liters'],record['item_quantity']),(19,2))
         self.assertEqual(record['payment_verified_by'],3)
         self.assertEqual(self.call(endpoint+'/deliver',{},uid=3)[0],409)
+
+    def test_staff_cannot_be_customers(self):
+        for uid in (2,3,4):
+            self.assertNotIn('customer',self.call('/api/me',uid=uid)[1]['roles'])
+            self.assertEqual(self.call('/api/orders',self.order,uid=uid)[0],403)
+            self.assertEqual(self.call('/api/orders?view=customer',uid=uid)[0],403)
+        self.assertEqual(self.call('/api/orders?view=courier',uid=1)[0],403)
 
     def test_bad_checkout_does_not_create_orders(self):
         for override in ({'liters':-19},{'quantity':True},{'quantity':11},{'phone':'123'},
