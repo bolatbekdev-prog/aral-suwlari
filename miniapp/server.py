@@ -1,0 +1,247 @@
+"""Same-origin Mini App API. Run with python -m miniapp.server; --demo is isolated."""
+import argparse
+import hashlib
+import hmac
+import json
+import math
+import mimetypes
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+from urllib.parse import parse_qsl
+from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
+from socketserver import ThreadingMixIn
+
+from config import Settings, load_settings
+from database import Store
+from routing import WINDOWS, WATER_OPTIONS
+
+ROOT = Path(__file__).resolve().parent
+STATUS = {400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',413:'Payload Too Large',500:'Internal Server Error',503:'Service Unavailable'}
+
+class APIError(Exception):
+    def __init__(self, status, message): self.status, self.message = status, message
+
+def authenticate(raw, token, now=None):
+    if not raw or len(raw) > 16000: raise APIError(401, 'Mini App-ты Telegram ботынан ашыңыз.')
+    pairs = parse_qsl(raw, keep_blank_values=True)
+    fields = dict(pairs)
+    if len(pairs) != len(fields): raise APIError(401, 'Telegram сессиясы жарамсыз.')
+    signature = fields.pop('hash', '')
+    check = '\n'.join(f'{key}={value}' for key,value in sorted(fields.items()))
+    secret = hmac.new(b'WebAppData', token.encode(), hashlib.sha256).digest()
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not re.fullmatch(r'[a-f0-9]{64}', signature) or not hmac.compare_digest(signature, expected): raise APIError(401, 'Telegram сессиясы жарамсыз.')
+    try:
+        age = (now if now is not None else time.time()) - int(fields['auth_date'])
+        user = json.loads(fields['user'])
+        if age < -30 or age > 3600 or type(user['id']) is not int or not 0 < user['id'] < 2**52: raise ValueError()
+    except (ValueError, KeyError, TypeError): raise APIError(401, 'Сессия ескирди. Mini App-ты қайта ашыңыз.')
+    return user
+
+def text(data, key, minimum=1, maximum=200):
+    value = data.get(key)
+    if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
+        raise APIError(400, f'{key}: мағлыўматты тексериңиз.')
+    return value.strip()
+
+def checkout(data):
+    name = text(data,'name',2,120)
+    phone = re.sub(r'[\s()\-]', '', text(data,'phone',9,25))
+    if re.fullmatch(r'[0-9]{9}', phone): phone = '+998' + phone
+    if re.fullmatch(r'998[0-9]{9}', phone): phone = '+' + phone
+    if not re.fullmatch(r'\+998[0-9]{9}', phone): raise APIError(400, 'Телефон: +998 XX XXX XX XX.')
+    liters, quantity = data.get('liters'), data.get('quantity')
+    if type(liters) is not int or liters not in (10,19,20) or type(quantity) is not int or not 1 <= quantity <= 10:
+        raise APIError(400, 'Суў көлемин ҳәм санын тексериңиз.')
+    option, slot, payment = data.get('bottle',0), data.get('slot','now'), data.get('payment','cash')
+    if type(option) is not int or option not in range(3) or not isinstance(slot,str) or slot not in WINDOWS or payment not in ('cash','card'):
+        raise APIError(400, 'Жеткизиў ямаса төлем усылын тексериңиз.')
+    address = text(data,'address',5,500)
+    lat, lon = data.get('latitude'), data.get('longitude')
+    if lat is not None or lon is not None:
+        if any(type(x) not in (int,float) or not math.isfinite(x) for x in (lat,lon)) or not -90<=lat<=90 or not -180<=lon<=180:
+            raise APIError(400, 'Локация жарамсыз.')
+    key = text(data,'request_id',16,80)
+    if not re.fullmatch(r'[A-Za-z0-9-]+',key): raise APIError(400,'Буйыртпа кілти жарамсыз.')
+    return dict(name=name,phone=phone,liters=liters,quantity=quantity,bottle=option,slot=slot,payment=payment,address=address,latitude=lat,longitude=lon,request_id=key)
+
+class MiniApp:
+    def __init__(self, settings, demo=False):
+        self.settings, self.demo = settings, demo
+        store = Store(settings.database_path)
+        for uid in (settings.admin_id,*settings.additional_admin_ids):
+            if uid: store.seed_admin(uid)
+        store.db.execute('''CREATE TABLE IF NOT EXISTS miniapp_requests(
+            user_id INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL,
+            order_id INTEGER NOT NULL REFERENCES orders(id), PRIMARY KEY(user_id,request_id))''')
+        store.db.execute('''CREATE TABLE IF NOT EXISTS miniapp_items(
+            order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+            item_liters INTEGER NOT NULL, item_quantity INTEGER NOT NULL)''')
+        store.db.commit()
+        store.close()
+
+    def connection(self):
+        store = Store.__new__(Store)
+        store.db = sqlite3.connect(self.settings.database_path, timeout=10)
+        store.db.row_factory = sqlite3.Row
+        store.db.execute('PRAGMA foreign_keys=ON')
+        return store
+
+    def __call__(self, env, start):
+        headers = [('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer'),
+            ('Cache-Control','no-store'),('Content-Security-Policy',"default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")]
+        status = 200
+        try:
+            path, method = env.get('PATH_INFO','/'), env.get('REQUEST_METHOD','GET')
+            if path == '/healthz': result = {'ok':True}
+            elif path.startswith('/api/'):
+                if method not in ('GET','POST'): raise APIError(400,'Усыл қоллап-қуўатланбайды.')
+                if self.demo:
+                    role = env.get('HTTP_X_DEMO_ROLE','customer')
+                    uid = {'customer':1001,'admin':1002,'courier':1003}.get(role,1001)
+                    user = {'id':uid,'first_name':{'customer':'Әзиз','admin':'Админ','courier':'Руслан'}.get(role,'Әзиз')}
+                else:
+                    user = authenticate(env.get('HTTP_AUTHORIZATION','').removeprefix('tma '),self.settings.token)
+                data = {}
+                if method == 'POST':
+                    try: length = int(env.get('CONTENT_LENGTH') or 0)
+                    except ValueError: raise APIError(400,'Сораў жарамсыз.')
+                    if not 0 < length <= 16000: raise APIError(413,'Сораў көлеми үлкен.')
+                    if not env.get('CONTENT_TYPE','').startswith('application/json'): raise APIError(400,'JSON талап етиледи.')
+                    try: data = json.loads(env['wsgi.input'].read(length))
+                    except (ValueError,UnicodeDecodeError): raise APIError(400,'JSON жарамсыз.')
+                    if not isinstance(data,dict): raise APIError(400,'JSON объект талап етиледи.')
+                store = self.connection()
+                try: result = self.api(store,user,method,path,dict(parse_qsl(env.get('QUERY_STRING',''))),data)
+                finally: store.close()
+            else:
+                if method != 'GET': raise APIError(404,'Табылмады.')
+                files = {'/':'index.html','/app.js':'app.js','/style.css':'style.css',
+                         '/seasonal.css':'seasonal.css','/i18n.js':'i18n.js',
+                         '/assets/winter-bottle.webp':'assets/winter-bottle.webp'}
+                if path in files: file = ROOT / 'static' / files[path]
+                elif path in ('/assets/with-handle.png','/assets/without-handle.png'):
+                    file = ROOT.parent / 'assets' / 'bottles' / path.rsplit('/',1)[-1]
+                elif path == '/config.json':
+                    season = os.environ.get('MINI_APP_SEASON', 'winter-2026')
+                    start('200 OK',headers+[('Content-Type','application/json')]); return [json.dumps({'demo':self.demo,'seasonalTheme':season if season=='winter-2026' else 'none'}).encode()]
+                else: raise APIError(404,'Табылмады.')
+                content = file.read_bytes()
+                start('200 OK',headers+[('Content-Type',mimetypes.guess_type(file.name)[0] or 'application/octet-stream')]); return [content]
+        except APIError as exc: status,result = exc.status,{'error':exc.message}
+        except sqlite3.OperationalError: status,result = 503,{'error':'Сервис бәнт. Қайта урынып көриңиз.'}
+        except Exception:
+            import logging
+            logging.exception('Mini App request failed')
+            status,result = 500,{'error':'Сервер қатеси. Қайта урынып көриңиз.'}
+        start(f'{status} {STATUS.get(status,"OK")}',headers+[('Content-Type','application/json; charset=utf-8')])
+        return [json.dumps(result,ensure_ascii=False).encode()]
+
+    def api(self,s,user,method,path,query,data):
+        uid = user['id']
+        roles = ['customer'] + [role for role in ('admin','courier') if s.has_role(uid,role)]
+        if path == '/api/me' and method == 'GET':
+            profile = s.user(uid)
+            return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles,
+                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'demo':self.demo}
+        if path == '/api/orders' and method == 'GET':
+            view = query.get('view','customer')
+            if view not in roles: raise APIError(403,'Рухсат жоқ.')
+            where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('d.courier_id=?',(uid,)) if view=='courier' else ('1=1',())
+            rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
+                h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity FROM orders o
+                LEFT JOIN deliveries d ON o.id=d.order_id LEFT JOIN handoffs h ON o.id=h.order_id
+                LEFT JOIN users u ON u.user_id=d.courier_id LEFT JOIN miniapp_items i ON i.order_id=o.id
+                WHERE {where} ORDER BY o.id DESC LIMIT 100''',params).fetchall()
+            return {'orders':[self.public_order(row) for row in rows]}
+        if path == '/api/couriers' and method=='GET':
+            if 'admin' not in roles: raise APIError(403,'Рухсат жоқ.')
+            return {'couriers':[dict(r) for r in s.db.execute("SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name FROM staff_roles r LEFT JOIN users u ON u.user_id=r.user_id WHERE role='courier'")]}
+        if path == '/api/orders' and method=='POST':
+            clean = checkout(data)
+            digest = hashlib.sha256(json.dumps(clean,sort_keys=True).encode()).hexdigest()
+            with s.db:
+                s.db.execute('BEGIN IMMEDIATE')
+                old=s.db.execute('SELECT * FROM miniapp_requests WHERE user_id=? AND request_id=?',(uid,clean['request_id'])).fetchone()
+                if old:
+                    if old['digest'] != digest: raise APIError(409,'Буйыртпа кілти басқа мағлыўмат пенен қолланылған.')
+                    return {'id':old['order_id'],'duplicate':True}
+                now=time.time()
+                source=-int(hashlib.sha256((str(uid)+clean['request_id']).encode()).hexdigest()[:15],16)-1
+                cursor=s.db.execute('''INSERT INTO orders(user_id,chat_id,full_name,username,phone,latitude,longitude,
+                    delivery_address,created_at,source_message_id,water_option,liters,slot,payment_method)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(uid,uid,clean['name'],user.get('username'),clean['phone'],
+                    clean['latitude'],clean['longitude'],clean['address'],now,source,WATER_OPTIONS[clean['bottle']],
+                    str(clean['liters']*clean['quantity']),clean['slot'],clean['payment']))
+                oid=cursor.lastrowid
+                s._upsert_user(user_id=uid,chat_id=uid,full_name=clean['name'],username=user.get('username'),phone=clean['phone'],now=now)
+                s.db.execute('INSERT INTO miniapp_requests VALUES(?,?,?,?)',(uid,clean['request_id'],digest,oid))
+                s.db.execute('INSERT INTO miniapp_items VALUES(?,?,?)',(oid,clean['liters'],clean['quantity']))
+                s.db.executemany('INSERT INTO outbox(order_id,kind) VALUES(?,?)',[(oid,'admin_order'),(oid,'customer_receipt')])
+                s.db.execute("INSERT OR IGNORE INTO staff_notices(order_id,user_id) SELECT ?,user_id FROM staff_roles WHERE role='admin'",(oid,))
+            return {'id':oid}
+        match=re.fullmatch(r'/api/orders/([1-9][0-9]{0,11})/(accept|assign|depart|arrive|deliver|payment)',path)
+        if method=='POST' and match:
+            oid,action=int(match[1]),match[2]
+            order=s.order(oid); trip=s.delivery(oid)
+            if not order: raise APIError(404,'Буйыртпа табылмады.')
+            admin='admin' in roles
+            courier='courier' in roles and trip and trip['courier_id']==uid
+            if action in ('accept','assign') and not admin: raise APIError(403,'Тек админ ушын.')
+            if action in ('depart','arrive','deliver') and not courier: raise APIError(403,'Бул жеткериў сизге тийисли емес.')
+            if action=='payment' and not (admin or courier): raise APIError(403,'Рухсат жоқ.')
+            if action=='accept': ok=s.accept(oid,uid)
+            elif action=='assign':
+                cid=data.get('courier_id')
+                if type(cid) is not int or not s.has_role(cid,'courier'): raise APIError(400,'Курьерди таңлаңыз.')
+                ok=s.assign_delivery(oid,cid)
+            elif action=='depart':
+                with s.db: ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned'",(oid,uid)).rowcount>0
+            elif action=='arrive': ok=s.mark_arrived(oid,uid)
+            elif action=='deliver':
+                if trip['state']!='arrived': raise APIError(409,'Алды менен жетип барғаныңызды белгилең.')
+                with s.db: ok=s.db.execute('INSERT OR IGNORE INTO handoffs VALUES(?,?)',(oid,time.time())).rowcount>0
+            else:
+                with s.db: ok=s.db.execute("UPDATE orders SET payment_verified_by=? WHERE id=? AND payment_method='card' AND payment_verified_by IS NULL",(uid,oid)).rowcount>0
+            if not ok: raise APIError(409,'Буйыртпа жағдайы өзгерген. Дизимди жаңалаңыз.')
+            return {'ok':True}
+        raise APIError(404,'Табылмады.')
+
+    @staticmethod
+    def public_order(row):
+        state='delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
+        return {key:row[key] for key in ('id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name')} | {'state':state}
+
+class ThreadServer(ThreadingMixIn, WSGIServer): daemon_threads=True
+class QuietHandler(WSGIRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+    def log_message(self,format,*args): pass  # initData and personal information never go to access logs.
+
+def demo_settings():
+    import tempfile
+    path=Path(tempfile.mkdtemp(prefix='aral-miniapp-demo-'))/'demo.sqlite3'
+    settings=Settings(token='demo-only',admin_id=1002,database_path=path)
+    app=MiniApp(settings,demo=True)
+    s=app.connection()
+    for uid,name in [(1001,'Әзиз'),(1002,'Администратор'),(1003,'Руслан Әлиев')]:
+        s.track_user(user_id=uid,chat_id=uid,full_name=name,username=None)
+    s.add_role(1003,'courier')
+    for i in range(3):
+        result=app.api(s,{'id':1001},'POST','/api/orders',{},dict(name='Әзиз',phone='+998901234567',liters=19,quantity=i+1,bottle=0,slot='now',payment='cash',address='Нөкис, Бердақ көшеси, 12-үй',request_id=f'demo-order-seed-{i}'))
+        if i>0: s.accept(result['id'],1002)
+        if i==2: s.assign_delivery(result['id'],1003)
+    s.close()
+    return app
+
+def main():
+    parser=argparse.ArgumentParser(); parser.add_argument('--demo',action='store_true'); parser.add_argument('--port',type=int,default=int(os.environ.get('PORT','8080'))); parser.add_argument('--host',default='127.0.0.1'); args=parser.parse_args()
+    if args.demo and args.host not in ('127.0.0.1','localhost'): parser.error('Demo binds to loopback only.')
+    app=demo_settings() if args.demo else MiniApp(load_settings())
+    print(f'Mini App: http://{args.host}:{args.port}'+(' · isolated demo' if args.demo else ''),flush=True)
+    with make_server(args.host,args.port,app,server_class=ThreadServer,handler_class=QuietHandler) as server: server.serve_forever()
+if __name__=='__main__': main()

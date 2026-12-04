@@ -1,0 +1,36 @@
+"""Environment configuration. No credentials are stored in source code."""
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+@dataclass(frozen=True)
+class Settings:
+    token: str = field(repr=False)
+    admin_id: int
+    database_path: Path
+    additional_admin_ids: tuple[int, ...] = ()
+
+
+def load_settings() -> Settings:
+    load_dotenv(BASE_DIR / ".env")
+    token = os.environ.get("BOT_TOKEN", "").strip()
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token):
+        raise ValueError(".env faylında BOT_TOKEN mánisin @BotFather bergen token menen toltırıń.")
+    raw_admins = os.environ.get("ADMIN_ID", "0").strip()
+    if not re.fullmatch(r"[0-9]{1,16}(?:\s*,\s*[0-9]{1,16})*", raw_admins):
+        raise ValueError("ADMIN_ID ushın Telegram ID-lerin útir menen ajıratıp jazıń.")
+    ids = tuple(dict.fromkeys(int(part) for part in raw_admins.split(",")))
+    if any(uid >= 2**52 for uid in ids) or (len(ids) > 1 and 0 in ids):
+        raise ValueError("ADMIN_ID ushın jeke Telegram ID-lerin tekseriń.")
+    admin_id = ids[0]
+    path = Path(os.environ.get("DATABASE_PATH", "data/aral_suwlari.sqlite3")).expanduser()
+    if not path.is_absolute():
+        path = BASE_DIR / path
+    return Settings(token=token, admin_id=admin_id, database_path=path.resolve(), additional_admin_ids=ids[1:])
