@@ -1,0 +1,1 @@
+{"rewrites":[{"source":"/api/:path*","destination":"https://bot-production-49fc2930.up.railway.app/api/:path*"},{"source":"/config.json","destination":"https://bot-production-49fc2930.up.railway.app/config.json"}]}
