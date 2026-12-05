@@ -156,14 +156,14 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 [data-season="winter-2026"] .hero .hero-art{mask-image:linear-gradient(90deg,transparent,#000 15%)}
 [data-season="winter-2026"] .hero .hero-art .bottle{object-fit:contain}
 @media(max-width:700px){
-[data-season="winter-2026"] .hero{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-height:0;padding:16px 0;justify-items:center}
-[data-season="winter-2026"] .hero .hero-art{position:relative;inset:auto;width:100%;mask-image:none;grid-row:3}
-[data-season="winter-2026"] .hero .hero-art .bottle{display:block;height:auto;aspect-ratio:auto}
-[data-season="winter-2026"] .hero-copy{display:contents;text-align:center}
-[data-season="winter-2026"] .hero-wordmark{position:relative;z-index:3;font-size:30px;margin:0}
+[data-season="winter-2026"] .hero{display:block;aspect-ratio:9/16;min-height:0;padding:0;border:0;isolation:isolate}
+[data-season="winter-2026"] .hero .hero-art{position:absolute;inset:0;width:100%;height:100%;mask-image:none}
+[data-season="winter-2026"] .hero .hero-art .bottle{display:block;width:100%;height:100%;object-fit:cover}
+[data-season="winter-2026"] .hero-copy{position:absolute;inset:0;width:100%;padding:16px;text-align:center;background:linear-gradient(180deg,#061b3066,transparent 30%)}
+[data-season="winter-2026"] .hero-wordmark{position:relative;z-index:3;font-size:30px;margin:0 0 8px;text-shadow:0 1px 5px #061b30}
 [data-season="winter-2026"] .hero-copy .season-label,[data-season="winter-2026"] .hero-copy h2,[data-season="winter-2026"] .hero-copy p{display:none}
 [data-season="winter-2026"] .hero .pill{font-size:11px;background:#062640a8}
-[data-season="winter-2026"] .hero-cta{position:static;grid-row:4;justify-self:stretch;margin:0 16px}
+[data-season="winter-2026"] .hero-cta{position:absolute;inset:auto 16px 16px;margin:0}
 [data-season="winter-2026"] .product-grid{grid-template-columns:1fr;gap:16px}
 [data-season="winter-2026"] .product,[data-season="winter-2026"] .product.selected{flex-direction:row;text-align:left;padding:16px 22px;gap:24px;min-height:120px}
 [data-season="winter-2026"] .product .bottle,[data-season="winter-2026"] .product[data-size="10"] .bottle{width:64px;height:94px;object-fit:contain}
