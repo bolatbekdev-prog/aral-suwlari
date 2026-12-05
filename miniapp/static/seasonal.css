@@ -157,8 +157,8 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 [data-season="winter-2026"] .hero .hero-art .bottle{object-fit:contain}
 @media(max-width:700px){
 [data-season="winter-2026"] .hero{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-height:0;padding:16px 0;justify-items:center}
-[data-season="winter-2026"] .hero .hero-art{position:relative;inset:auto;width:100%;aspect-ratio:1;mask-image:none;grid-row:3}
-[data-season="winter-2026"] .hero .hero-art .bottle{display:block}
+[data-season="winter-2026"] .hero .hero-art{position:relative;inset:auto;width:100%;mask-image:none;grid-row:3}
+[data-season="winter-2026"] .hero .hero-art .bottle{display:block;height:auto;aspect-ratio:auto}
 [data-season="winter-2026"] .hero-copy{display:contents;text-align:center}
 [data-season="winter-2026"] .hero-wordmark{position:relative;z-index:3;font-size:30px;margin:0}
 [data-season="winter-2026"] .hero-copy .season-label,[data-season="winter-2026"] .hero-copy h2,[data-season="winter-2026"] .hero-copy p{display:none}
