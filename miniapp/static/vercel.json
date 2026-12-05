@@ -7,14 +7,6 @@
     {
       "source": "/config.json",
       "destination": "https://bot-production-49fc2930.up.railway.app/config.json"
-    },
-    {
-      "source": "/assets/with-handle.png",
-      "destination": "https://bot-production-49fc2930.up.railway.app/assets/with-handle.png"
-    },
-    {
-      "source": "/assets/without-handle.png",
-      "destination": "https://bot-production-49fc2930.up.railway.app/assets/without-handle.png"
     }
   ]
 }
