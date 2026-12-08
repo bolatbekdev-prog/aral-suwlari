@@ -9,6 +9,25 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 
+# The only interface languages the Mini App ships translations for. The bot stores
+# the user's choice so the Mini App always opens in that language.
+MINI_APP_LANGUAGES = ("kaa-Cyrl", "ru")
+DEFAULT_LANGUAGE = "kaa-Cyrl"
+
+
+def normalize_language(value) -> str | None:
+    """Map a stored/Telegram language tag to a supported Mini App locale."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if not text:
+        return None
+    if text == "ru" or text.startswith(("ru-", "ru_")):
+        return "ru"
+    if text.startswith("kaa"):
+        return "kaa-Cyrl"
+    return None
+
 
 @dataclass(frozen=True)
 class Settings:

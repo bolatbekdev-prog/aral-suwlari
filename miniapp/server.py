@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl
 from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 from socketserver import ThreadingMixIn
 
-from config import Settings, load_settings
+from config import DEFAULT_LANGUAGE, Settings, load_settings, normalize_language
 from database import Store
 from routing import WINDOWS, WATER_OPTIONS
 
@@ -115,7 +115,8 @@ class MiniApp:
                     except (ValueError,UnicodeDecodeError): raise APIError(400,'JSON жарамсыз.')
                     if not isinstance(data,dict): raise APIError(400,'JSON объект талап етиледи.')
                 store = self.connection()
-                try: result = self.api(store,user,method,path,dict(parse_qsl(env.get('QUERY_STRING',''))),data)
+                try: result = self.api(store,user,method,path,dict(parse_qsl(env.get('QUERY_STRING',''))),data,
+                                       hint=env.get('HTTP_ACCEPT_LANGUAGE',''))
                 finally: store.close()
             else:
                 if method != 'GET': raise APIError(404,'Табылмады.')
@@ -141,13 +142,18 @@ class MiniApp:
         start(f'{status} {STATUS.get(status,"OK")}',headers+[('Content-Type','application/json; charset=utf-8')])
         return [json.dumps(result,ensure_ascii=False).encode()]
 
-    def api(self,s,user,method,path,query,data):
+    def api(self,s,user,method,path,query,data,hint=''):
         uid = user['id']
         roles = [role for role in ('admin','courier') if s.has_role(uid,role)] or ['customer']
         if path == '/api/me' and method == 'GET':
             profile = s.user(uid)
+            # The choice made in the bot wins; otherwise honour the language the page was
+            # opened with, then the Telegram client language, then the default.
+            language = (normalize_language(profile['language'] if profile else None)
+                        or normalize_language((hint or '').split(',')[0].split(';')[0])
+                        or normalize_language(user.get('language_code')) or DEFAULT_LANGUAGE)
             return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles,
-                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'demo':self.demo}
+                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'language':language,'demo':self.demo}
         if path == '/api/orders' and method == 'GET':
             view = query.get('view','customer')
             if view not in roles: raise APIError(403,'Рухсат жоқ.')

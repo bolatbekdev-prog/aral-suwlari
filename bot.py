@@ -14,8 +14,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 from weakref import WeakValueDictionary
-from urllib.parse import urlencode
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from telegram import (
     BotCommand,
@@ -42,7 +41,7 @@ from telegram.ext import (
     filters,
 )
 
-from config import Settings, load_settings
+from config import DEFAULT_LANGUAGE, MINI_APP_LANGUAGES, Settings, load_settings, normalize_language
 from database import Store
 from routing import WINDOWS, WATER_OPTIONS, LEGACY_WATER_OPTIONS, water_label
 from advertising import AD_BUTTON, Advertising
@@ -57,6 +56,13 @@ LOCATION = "📍 Локациямды жибериў"
 MANUAL_LOCATION = "🗺 Локацияны қол менен жибериў"
 ADDRESS = "🏠 Мәнзилди жазыў"
 PHONE = "📱 Телефон нөмиримди жибериў"
+LANGUAGE_LABELS = {"kaa-Cyrl": "Қарақалпақша", "ru": "Русский"}
+LANGUAGE_CALLBACK = re.compile(r"lang:(?:" + "|".join(re.escape(code) for code in MINI_APP_LANGUAGES) + r")\Z")
+LANGUAGE_MENU_TEXT = {"kaa-Cyrl": "Суў буйыртыў", "ru": "Заказать воду"}
+LANGUAGE_PROMPT = (
+    "🌐 Тилди таңлаң / Выберите язык\n"
+    "Mini App таңланған тилде ашылады / Mini App откроется на выбранном языке."
+)
 CANCEL = "❌ Бийкар етиў"
 NEW_ORDER = "💧 Жаңа буйыртпа"
 STATUS = "📋 Буйыртпамның жағдайы"
@@ -87,9 +93,32 @@ COMMAND_ALIASES = {
     "order": "buyurtma", "status": "holat", "cancel": "bekor", "orders": "buyurtmalar",
     "users": "foydalanuvchilar", "deliveries": "yetkazish", "help": "yordam",
     "chat": "suhbat", "endchat": "suhbatni_yopish", "myid": "mening_id",
+    "lang": "til", "yazyk": "til",
 }
 CANONICAL_COMMANDS = {alias: name for name, alias in COMMAND_ALIASES.items()}
 USERS_PAGE_SIZE = 8
+
+
+def language_keyboard(selected=None):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(("✅ " if code == selected else "") + label, callback_data=f"lang:{code}")
+        for code, label in LANGUAGE_LABELS.items()
+    ]])
+
+
+def miniapp_url(language=None):
+    """Public Mini App URL, optionally pinned to one interface language."""
+    raw = os.environ.get("MINI_APP_URL", "").strip()
+    if not raw:
+        return None
+    parsed = urlsplit(raw)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    if language:
+        query = dict(parse_qsl(parsed.query))
+        query["lang"] = language
+        parsed = parsed._replace(query=urlencode(query))
+    return parsed.geturl()
 
 
 def liters_keyboard():
@@ -432,6 +461,45 @@ class AralBot:
         await self.deliver(context.bot)
         await self.delivery.flush(context.bot)
 
+    async def choose_language(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        uid = update.effective_user.id
+        current = normalize_language(self.store.language(uid)) or DEFAULT_LANGUAGE
+        await update.message.reply_text(LANGUAGE_PROMPT, reply_markup=language_keyboard(current))
+
+    async def apply_language(self, bot, chat_id: int, language: str):
+        """Point this chat's Mini App menu button at the selected language."""
+        url = miniapp_url(language)
+        if not url:
+            return
+        try:
+            await bot.set_chat_menu_button(chat_id=chat_id, menu_button=MenuButtonWebApp(
+                text=LANGUAGE_MENU_TEXT.get(language, LANGUAGE_MENU_TEXT[DEFAULT_LANGUAGE]),
+                web_app=WebAppInfo(url=url)))
+        except TelegramError as exc:
+            LOG.warning("Language menu button not applied: %s", type(exc).__name__)
+
+    async def language_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        query = update.callback_query
+        match = LANGUAGE_CALLBACK.match(query.data or "")
+        if (not match or not query.message or query.message.chat.type != "private"
+                or query.message.chat.id != query.from_user.id):
+            await query.answer("Түйме ескирген. /til буйрығын жибериң.", show_alert=True)
+            return
+        language = match.group(0).split(":", 1)[1]
+        self.store.set_language(query.from_user.id, language)
+        await self.apply_language(context.bot, query.from_user.id, language)
+        await query.answer(LANGUAGE_LABELS[language])
+        if language == "ru":
+            text = ("🌐 Язык: Русский\n"
+                    "Mini App теперь открывается на русском языке.")
+        else:
+            text = ("🌐 Тил: Қарақалпақша\n"
+                    "Mini App енди қарақалпақ тилинде ашылады.")
+        try:
+            await query.edit_message_text(text, reply_markup=language_keyboard(language))
+        except TelegramError as exc:
+            LOG.warning("Language message not edited: %s", type(exc).__name__)
+
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         self.store.stop_chat(user.id)
@@ -439,6 +507,11 @@ class AralBot:
             await self.refresh_commands(context.bot,user.id)
         self.store.revive_notifications(user.id, self.settings.admin_id)
         self.store.revive_delivery_events(user.id)
+        saved_language = normalize_language(self.store.language(user.id))
+        if saved_language:
+            await self.apply_language(context.bot, user.id, saved_language)
+        else:
+            await update.message.reply_text(LANGUAGE_PROMPT, reply_markup=language_keyboard(None))
         if self.is_admin(user.id):
             with self.store.db:
                 self.store.db.execute("UPDATE staff_notices SET retry_at=0 WHERE user_id=?", (user.id,))
@@ -990,6 +1063,9 @@ class AralBot:
         query = update.callback_query
         uid = query.from_user.id
         data = query.data or ""
+        if data.startswith("lang:"):
+            await self.language_callback(update, context)
+            return
         if data.startswith(("bank:", "method:")):
             if not query.message or query.message.chat.type != "private" or query.message.chat.id != uid:
                 await query.answer("Рухсат жоқ.", show_alert=True)
@@ -1104,6 +1180,7 @@ async def set_admin_commands(bot, user_id):
          BotCommand("suhbat", "Буйыртпашы менен сәўбет"),
          BotCommand("suhbatni_yopish", "Сәўбетти жабыў"),
          BotCommand("mening_id", "Telegram ID"),
+         BotCommand("til", "Тил / Язык"),
          BotCommand("yordam", "Жәрдем")],
         scope=BotCommandScopeChat(user_id),
     )
@@ -1118,6 +1195,7 @@ def build_application(settings: Settings, store: Store, *, request=None):
     async def post_init(app):
         commands = [
             BotCommand("start", "Баслаў"),
+            BotCommand("til", "Тил / Язык"),
             BotCommand("buyurtma", "Жаңа буйыртпа"),
             BotCommand("vaqt", "Жеткериў ўақтын таңлаў"),
             BotCommand("holat", "Буйыртпамның жағдайы"),
@@ -1130,14 +1208,12 @@ def build_application(settings: Settings, store: Store, *, request=None):
         ]
         try:
             await app.bot.set_my_commands(commands)
-            miniapp_url = os.environ.get("MINI_APP_URL", "").strip()
-            if miniapp_url:
-                parsed = urlsplit(miniapp_url)
-                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
-                    await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
-                        text="Суў буйыртыў", web_app=WebAppInfo(url=miniapp_url)))
-                else:
-                    LOG.warning("MINI_APP_URL must be a public HTTPS URL")
+            default_url = miniapp_url(DEFAULT_LANGUAGE)
+            if default_url:
+                await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+                    text=LANGUAGE_MENU_TEXT[DEFAULT_LANGUAGE], web_app=WebAppInfo(url=default_url)))
+            elif os.environ.get("MINI_APP_URL", "").strip():
+                LOG.warning("MINI_APP_URL must be a public HTTPS URL")
             if settings.admin_id:
                 for uid in {settings.admin_id, *store.staff_ids("admin"), *store.staff_ids("courier")}:
                     await service.refresh_commands(app.bot, uid)
@@ -1159,7 +1235,7 @@ def build_application(settings: Settings, store: Store, *, request=None):
     app.add_handler(CallbackQueryHandler(service.track_user), group=-1)
     for name, handler in [
         ("reklama",service.ads.start), ("vaqt",service.choose_time), ("yuk",service.delivery.load), ("hisobot",reports.command),
-        ("start", service.start), ("order", service.new_order), ("status", service.status),
+        ("start", service.start), ("til", service.choose_language), ("order", service.new_order), ("status", service.status),
         ("cancel", service.cancel), ("myid", service.myid), ("help", service.help),
         ("deladmin", service.staff), ("delcourier", service.staff), ("addadmin", service.staff), ("addcourier", service.staff), ("couriers", service.staff),
         ("orders", service.orders), ("users", service.users),

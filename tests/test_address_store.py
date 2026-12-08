@@ -180,8 +180,9 @@ class AddressMigrationTests(unittest.TestCase):
         )]
         self.before = {name: self.snapshot(db, name) for name in self.tables}
         self.sequence_before = self.snapshot(db, "sqlite_sequence")
+        # These tables may gain columns during migration; every other table keeps its SQL.
         self.children_before = {name: self.schema(db, name) for name in self.tables
-                                if name not in ("orders", "drafts")}
+                                if name not in ("orders", "drafts", "users")}
         db.close()
 
     def tearDown(self):
@@ -218,6 +219,7 @@ class AddressMigrationTests(unittest.TestCase):
         self.assertEqual(columns["latitude"]["notnull"], 0)
         self.assertEqual(columns["longitude"]["notnull"], 0)
         self.assertIn("delivery_address", columns)
+        self.assertIn("language", {row["name"] for row in db.execute("PRAGMA table_info(users)")})
         self.assertEqual(self.store.draft(333)["awaiting_address"], 0)
         self.assertIsNone(self.store.order(7)["delivery_address"])
         self.assertEqual([row["id"] for row in db.execute("SELECT * FROM order_summary ORDER BY id")], [7, 11])

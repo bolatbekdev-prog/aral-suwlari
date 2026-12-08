@@ -58,6 +58,45 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(self.call('/api/orders?view=admin',extra={'HTTP_X_DEMO_ROLE':'admin'})[0],403)
         self.assertEqual(self.call('/api/me')[1]['roles'],['customer'])
 
+    def test_me_returns_the_language_selected_in_the_bot(self):
+        code, me = self.call('/api/me')
+        self.assertEqual(code, 200, me)
+        self.assertEqual(me['language'], 'kaa-Cyrl')
+        s = self.app.connection()
+        try:
+            s.set_language(1, 'ru')
+        finally:
+            s.close()
+        self.assertEqual(self.call('/api/me')[1]['language'], 'ru')
+
+    def test_page_language_is_echoed_when_the_bot_has_no_choice_yet(self):
+        self.assertEqual(self.call('/api/me', extra={'HTTP_ACCEPT_LANGUAGE': 'ru'})[1]['language'], 'ru')
+        self.assertEqual(self.call('/api/me', extra={'HTTP_ACCEPT_LANGUAGE': 'ru-RU,ru;q=0.9'})[1]['language'], 'ru')
+        self.assertEqual(self.call('/api/me',
+                                   extra={'HTTP_ACCEPT_LANGUAGE': 'kaa-Cyrl'})[1]['language'], 'kaa-Cyrl')
+        self.assertEqual(self.call('/api/me', extra={'HTTP_ACCEPT_LANGUAGE': 'en-US'})[1]['language'], 'kaa-Cyrl')
+        s = self.app.connection()
+        try:
+            s.set_language(1, 'kaa-Cyrl')
+        finally:
+            s.close()
+        self.assertEqual(self.call('/api/me', extra={'HTTP_ACCEPT_LANGUAGE': 'ru'})[1]['language'], 'kaa-Cyrl')
+
+    def test_telegram_client_language_is_only_a_fallback(self):
+        data = dict(auth_date=str(int(time.time())),
+                    user=json.dumps({'id': 1, 'first_name': 'Test', 'language_code': 'ru-RU'}))
+        secret = hmac.new(b'WebAppData', self.settings.token.encode(), hashlib.sha256).digest()
+        data['hash'] = hmac.new(secret, '\n'.join(f'{k}={v}' for k, v in sorted(data.items())).encode(),
+                                hashlib.sha256).hexdigest()
+        auth = urlencode(data)
+        self.assertEqual(self.call('/api/me', auth=auth)[1]['language'], 'ru')
+        s = self.app.connection()
+        try:
+            s.set_language(1, 'kaa-Cyrl')
+        finally:
+            s.close()
+        self.assertEqual(self.call('/api/me', auth=auth)[1]['language'], 'kaa-Cyrl')
+
     def test_duplicate_submission_atomic_outbox_and_payload_conflict(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             results=list(pool.map(lambda _:self.call('/api/orders',self.order),range(4)))

@@ -1,8 +1,10 @@
 """Offline integration tests using real PTB Update dispatch and a fake HTTP API."""
 
 import json
+import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -193,6 +195,34 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def sent_to(self, chat_id, contains=""):
         return [item for item in self.transport.sent
                 if item["chat_id"] == chat_id and contains in item.get("text", "")]
+
+    async def test_language_choice_is_saved_and_opens_miniapp_in_that_language(self):
+        with mock.patch.dict(os.environ, {"MINI_APP_URL": "https://example.test/app"}):
+            await self.message(CUSTOMER, text="/start")
+            self.assertTrue(self.sent_to(CUSTOMER, "Тилди таңлаң"))
+            await self.callback("lang:ru", user_id=CUSTOMER, chat_id=CUSTOMER)
+            self.assertEqual(self.store.language(CUSTOMER), "ru")
+            menu = [params for endpoint, params in self.transport.calls
+                    if endpoint == "setChatMenuButton"]
+            self.assertTrue(menu)
+            self.assertEqual(menu[-1]["chat_id"], CUSTOMER)
+            self.assertIn("lang=ru", menu[-1]["menu_button"]["web_app"]["url"])
+            self.assertEqual(menu[-1]["menu_button"]["text"], "Заказать воду")
+            # Re-opening /start keeps the saved language instead of asking again.
+            before = len(self.sent_to(CUSTOMER, "Тилди таңлаң"))
+            await self.message(CUSTOMER, text="/start")
+            self.assertEqual(len(self.sent_to(CUSTOMER, "Тилди таңлаң")), before)
+
+    async def test_language_command_lets_a_user_switch_back(self):
+        await self.message(CUSTOMER, text="/start")
+        await self.callback("lang:ru", user_id=CUSTOMER, chat_id=CUSTOMER)
+        await self.message(CUSTOMER, text="/til")
+        self.assertTrue(self.sent_to(CUSTOMER, "Тилди таңлаң"))
+        await self.callback("lang:kaa-Cyrl", user_id=CUSTOMER, chat_id=CUSTOMER)
+        self.assertEqual(self.store.language(CUSTOMER), "kaa-Cyrl")
+        # A forged or stale button never changes the stored language.
+        await self.callback("lang:en", user_id=CUSTOMER, chat_id=CUSTOMER)
+        self.assertEqual(self.store.language(CUSTOMER), "kaa-Cyrl")
 
     async def test_skip_and_timeout_rotate_offers_and_reject_stale_clicks(self):
         for uid in (700,800):
