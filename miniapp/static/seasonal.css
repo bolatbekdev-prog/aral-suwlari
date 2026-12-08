@@ -180,7 +180,7 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 .support-links a{color:inherit;text-decoration:underline}
 .water-picker.form-stack{gap:10px}
 .water-picker .product-grid{grid-template-columns:1fr;gap:6px}
-.water-picker .product-grid .product{display:grid;grid-template-columns:40px minmax(0,1fr) auto 22px;align-items:center;gap:10px;min-height:56px;padding:6px 12px;text-align:left}
+.water-picker .product-grid .product{display:grid;grid-template-columns:40px minmax(0,1fr) 22px;align-items:center;gap:10px;min-height:56px;padding:6px 12px;text-align:left}
 .water-picker .product-grid .product .bottle{width:38px;height:48px;object-fit:contain}
 .water-picker .product-grid .product strong{font-size:16px;line-height:1.25;margin:0}
 .water-picker .product-grid .product small{font-size:13px;white-space:nowrap;margin:0}
