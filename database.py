@@ -109,7 +109,6 @@ class Store(DeliveryStore):
             """)
         with self.db:
             for table, additions in (("drafts", (("payment_method", "TEXT"), ("slot", "TEXT"), ("checkout_phone", "TEXT"), ("phone_message_id", "INTEGER"), ("liters", "TEXT"))),
-                                     ("users", (("language", "TEXT"),)),
                                      ("orders", (("payment_method", "TEXT"), ("payment_verified_by", "INTEGER"), ("slot", "TEXT"), ("water_option", "TEXT"), ("liters", "TEXT")))):
                 columns = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
                 for name, kind in additions:
@@ -224,20 +223,6 @@ class Store(DeliveryStore):
 
     def user(self, user_id: int):
         return self.db.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
-
-    def set_language(self, user_id: int, language: str):
-        """Remember the interface language the user picked in the bot."""
-        now = time.time()
-        with self.db:
-            self.db.execute("""
-                INSERT INTO users (user_id, chat_id, first_seen, last_seen, language)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (user_id) DO UPDATE SET language=excluded.language
-            """, (user_id, user_id, now, now, language))
-
-    def language(self, user_id: int):
-        row = self.db.execute("SELECT language FROM users WHERE user_id=?", (user_id,)).fetchone()
-        return row["language"] if row else None
 
     def user_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM users").fetchone()[0]

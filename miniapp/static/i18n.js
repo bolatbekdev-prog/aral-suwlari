@@ -1,19 +1,5 @@
 "use strict";
-const LANGUAGE_LABELS={"kaa-Cyrl":"Қарақалпақша","ru":"Русский"};
-const DEFAULT_LOCALE="kaa-Cyrl";
-function normalizeLocale(value){
-  const raw=String(value??'').trim().toLowerCase();
-  if(!raw)return null;
-  if(raw==='ru'||raw.startsWith('ru-')||raw.startsWith('ru_'))return 'ru';
-  if(raw.startsWith('kaa'))return 'kaa-Cyrl';
-  return null;
-}
-function storedLocale(){try{return normalizeLocale(localStorage.getItem('aral-suwlari-lang'))}catch(error){return null}}
-function telegramLocale(){try{return normalizeLocale(window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code)}catch(error){return null}}
-// Order of precedence: the language the bot opened us with, then the last choice
-// on this device, then the Telegram client language, then Karakalpak.
-const locale=normalizeLocale(new URLSearchParams(location.search).get('lang'))||storedLocale()||telegramLocale()||DEFAULT_LOCALE;
-try{localStorage.setItem('aral-suwlari-lang',locale)}catch(error){}
+const locale=new URLSearchParams(location.search).get('lang')==='ru'?'ru':'kaa-Cyrl';
 const russian={
   "Қабыл етилиўде": "Ожидает подтверждения",
   "Тастыйықланды": "Подтверждён",
@@ -234,32 +220,10 @@ const corrections={
  'Буйыртпаңыз қабыл етилди!':'Буйыртпаңыз жиберилди!',
  'Жеткизиў барысын усы жерден бақлаңыз.':'Жеткериў барысын усы жерден бақлап барыңыз.'
 };
-function tr(key){
-  const text=String(key??'').replace(/^[💧🫙]+\s*/u,'');
-  if(!text)return text;
-  if(locale==='ru'){
-    if(Object.hasOwn(russian,text))return russian[text];
-    const field=text.match(/^([A-Za-z_]{1,40}):\s*(.+)$/u);
-    if(field&&Object.hasOwn(russian,field[2]))return field[1]+': '+russian[field[2]];
-    return text;
-  }
-  if(Object.hasOwn(corrections,text))return corrections[text];
-  return text.replaceAll('жеткизиў','жеткериў').replaceAll('Жеткизиў','Жеткериў');
-}
+function tr(key){const text=String(key??'').replace(/^[💧🫙]+\s*/u,'');if(locale==='ru')return russian[text]||text;return corrections[text]||text.replaceAll('жеткизиў','жеткериў').replaceAll('Жеткизиў','Жеткериў')}
 document.documentElement.lang=locale;
 
 Object.assign(russian, {
-  "JSON жарамсыз.": "Некорректный JSON.",
-  "JSON объект талап етиледи.": "Требуется JSON-объект.",
-  "JSON талап етиледи.": "Требуется формат JSON.",
-  "Буйыртпа кілти жарамсыз.": "Неверный ключ заказа.",
-  "Сервер қатеси. Қайта урынып көриңиз.": "Ошибка сервера. Попробуйте ещё раз.",
-  "Сораў жарамсыз.": "Некорректный запрос.",
-  "Сораў көлеми үлкен.": "Слишком большой запрос.",
-  "Табылмады.": "Не найдено.",
-  "Телефон: +998 XX XXX XX XX.": "Телефон: +998 XX XXX XX XX.",
-  "Усыл қоллап-қуўатланбайды.": "Этот способ не поддерживается.",
-  "мағлыўматты тексериңиз.": "проверьте данные.",
   "сум": "сум",
   "Жаңа ыдыс саны": "Количество новых бутылей",
   "Ҳәр 5 жаңа ыдысқа 1 помпа саўға": "За каждые 5 купленных бутылей — помпа в подарок",

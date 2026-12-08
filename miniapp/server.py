@@ -14,8 +14,7 @@ from urllib.parse import parse_qsl
 from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 from socketserver import ThreadingMixIn
 
-from config import (CARD_NUMBER, CARD_OWNER, DEFAULT_LANGUAGE, WATER_PRICING, Settings,
-                     load_settings, normalize_language)
+from config import Settings, load_settings
 from database import Store
 from routing import WINDOWS, WATER_OPTIONS
 
@@ -116,8 +115,7 @@ class MiniApp:
                     except (ValueError,UnicodeDecodeError): raise APIError(400,'JSON жарамсыз.')
                     if not isinstance(data,dict): raise APIError(400,'JSON объект талап етиледи.')
                 store = self.connection()
-                try: result = self.api(store,user,method,path,dict(parse_qsl(env.get('QUERY_STRING',''))),data,
-                                       hint=env.get('HTTP_ACCEPT_LANGUAGE',''))
+                try: result = self.api(store,user,method,path,dict(parse_qsl(env.get('QUERY_STRING',''))),data)
                 finally: store.close()
             else:
                 if method != 'GET': raise APIError(404,'Табылмады.')
@@ -143,20 +141,13 @@ class MiniApp:
         start(f'{status} {STATUS.get(status,"OK")}',headers+[('Content-Type','application/json; charset=utf-8')])
         return [json.dumps(result,ensure_ascii=False).encode()]
 
-    def api(self,s,user,method,path,query,data,hint=''):
+    def api(self,s,user,method,path,query,data):
         uid = user['id']
         roles = [role for role in ('admin','courier') if s.has_role(uid,role)] or ['customer']
         if path == '/api/me' and method == 'GET':
             profile = s.user(uid)
-            # The choice made in the bot wins; otherwise honour the language the page was
-            # opened with, then the Telegram client language, then the default.
-            language = (normalize_language(profile['language'] if profile else None)
-                        or normalize_language((hint or '').split(',')[0].split(';')[0])
-                        or normalize_language(user.get('language_code')) or DEFAULT_LANGUAGE)
             return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles,
-                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'language':language,'demo':self.demo,
-                'pricing':{key:list(value) if isinstance(value,list) else value for key,value in WATER_PRICING.items()},
-                'card':{'number':CARD_NUMBER,'owner':CARD_OWNER},'purchased':self.purchased(s,uid)}
+                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'demo':self.demo}
         if path == '/api/orders' and method == 'GET':
             view = query.get('view','customer')
             if view not in roles: raise APIError(403,'Рухсат жоқ.')
@@ -166,7 +157,7 @@ class MiniApp:
                 LEFT JOIN deliveries d ON o.id=d.order_id LEFT JOIN handoffs h ON o.id=h.order_id
                 LEFT JOIN users u ON u.user_id=d.courier_id LEFT JOIN miniapp_items i ON i.order_id=o.id
                 WHERE {where} ORDER BY o.id DESC LIMIT 100''',params).fetchall()
-            return {'orders':[self.public_order(row) for row in rows],'purchased':self.purchased(s,uid)}
+            return {'orders':[self.public_order(row) for row in rows]}
         if path == '/api/couriers' and method=='GET':
             if 'admin' not in roles: raise APIError(403,'Рухсат жоқ.')
             return {'couriers':[dict(r) for r in s.db.execute("SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name FROM staff_roles r LEFT JOIN users u ON u.user_id=r.user_id WHERE role='courier'")]}
@@ -222,32 +213,9 @@ class MiniApp:
         raise APIError(404,'Табылмады.')
 
     @staticmethod
-    def purchased(s, uid):
-        """Bottles already handed to the customer; every fifth one earns a pump."""
-        row = s.db.execute('''SELECT COALESCE(SUM(COALESCE(i.item_quantity,1)),0) FROM handoffs h
-            JOIN orders o ON o.id=h.order_id LEFT JOIN miniapp_items i ON i.order_id=o.id
-            WHERE o.user_id=?''',(uid,)).fetchone()
-        return int(row[0] or 0)
-
-    @classmethod
-    def public_order(cls, row):
+    def public_order(row):
         state='delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
-        order = {key:row[key] for key in ('id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name')} | {'state':state}
-        # Costs are quoted from the public prices; the operator confirms them before delivery.
-        order.update(cls.costs(order))
-        return order
-
-    @staticmethod
-    def costs(order):
-        quantity = order.get('item_quantity')
-        liters = order.get('item_liters')
-        if not isinstance(quantity,int) or not isinstance(liters,int) or quantity<1 or liters<1:
-            return {'water_cost':None,'bottle_cost':None,'pumps':None,'reason':None}
-        option = order.get('water_option')
-        index = list(WATER_OPTIONS).index(option) if option in WATER_OPTIONS else 0
-        return {'water_cost':liters*quantity*WATER_PRICING['rate'],
-                'bottle_cost':WATER_PRICING['bottles'][index]*quantity,
-                'pumps':None,'reason':None}
+        return {key:row[key] for key in ('id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name')} | {'state':state}
 
 class ThreadServer(ThreadingMixIn, WSGIServer): daemon_threads=True
 class QuietHandler(WSGIRequestHandler):
