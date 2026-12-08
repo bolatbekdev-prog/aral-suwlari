@@ -1,7 +1,9 @@
 """Manual payment selection and bank-transfer verification."""
 from telegram import InlineKeyboardButton
 
-CARD_DETAILS = "9860 0609 0486 2285 · Filatov Raxim"
+from config import CARD_NUMBER, CARD_OWNER
+
+CARD_DETAILS = f"{CARD_NUMBER} · {CARD_OWNER}"
 METHODS = {"cash": "Нақ пул", "card": "Пластик карта"}
 
 

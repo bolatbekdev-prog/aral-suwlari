@@ -29,6 +29,13 @@ def normalize_language(value) -> str | None:
     return None
 
 
+# Public water prices: 400 sum per litre (10 l = 4 000, 19 l = 7 600, 20 l = 8 000),
+# empty bottle deposit and the two bottle options offered at checkout.
+WATER_PRICING = {"minimum": 20, "rate": 400, "bottles": [0, 60000, 40000]}
+CARD_NUMBER = "9860 0609 0486 2285"
+CARD_OWNER = "Filatov Raxim"
+
+
 @dataclass(frozen=True)
 class Settings:
     token: str = field(repr=False)

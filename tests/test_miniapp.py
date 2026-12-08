@@ -58,6 +58,26 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(self.call('/api/orders?view=admin',extra={'HTTP_X_DEMO_ROLE':'admin'})[0],403)
         self.assertEqual(self.call('/api/me')[1]['roles'],['customer'])
 
+    def test_me_carries_prices_card_and_bottle_counter_for_checkout(self):
+        code, me = self.call('/api/me')
+        self.assertEqual(code, 200, me)
+        self.assertEqual(set(me), {'user', 'roles', 'slots', 'bottles', 'language', 'demo',
+                                   'pricing', 'card', 'purchased'})
+        self.assertEqual(me['pricing'], {'minimum': 20, 'rate': 400, 'bottles': [0, 60000, 40000]})
+        self.assertEqual(me['card'], {'number': '9860 0609 0486 2285', 'owner': 'Filatov Raxim'})
+        self.assertEqual(me['purchased'], 0)
+
+    def test_order_costs_follow_the_public_prices(self):
+        order_id = self.create()
+        code, listing = self.call('/api/orders?view=customer')
+        self.assertEqual(code, 200, listing)
+        self.assertIn('purchased', listing)
+        order = listing['orders'][0]
+        # 19 litres x 2 bottle-less deliveries at 400 sum per litre.
+        self.assertEqual(order['water_cost'], 19 * 2 * 400)
+        self.assertEqual(order['bottle_cost'], 0)
+        self.assertEqual(order['id'], order_id)
+
     def test_me_returns_the_language_selected_in_the_bot(self):
         code, me = self.call('/api/me')
         self.assertEqual(code, 200, me)
