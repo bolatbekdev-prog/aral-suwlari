@@ -47,7 +47,7 @@ class NativeLocationIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(draft)
         self.assertEqual(draft["step"], "phone")
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         self.assertEqual(self.store.latest(CUSTOMER)["phone"], "+998901234567")
 

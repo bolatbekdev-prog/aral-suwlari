@@ -8,7 +8,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY advertising.py payments.py routing.py reports.py bot.py config.py database.py delivery.py delivery_store.py locations.py run_service.py ./
+COPY bot_language.py advertising.py payments.py routing.py reports.py bot.py config.py database.py delivery.py delivery_store.py locations.py run_service.py ./
 COPY assets/bottles/ ./assets/bottles/
 COPY miniapp/ ./miniapp/
 CMD ["python", "run_service.py"]

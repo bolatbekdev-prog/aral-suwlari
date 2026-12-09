@@ -8,6 +8,7 @@ import time
 from datetime import timedelta
 from urllib.parse import urlencode
 
+from config import mini_app_url
 from payments import payment_text, verification_buttons
 from routing import water_label, distance_meters, WINDOWS, in_window
 from locations import yandex_url
@@ -47,6 +48,7 @@ def _has_target_coordinates(delivery):
 
 class DeliveryService:
     def __init__(self, settings, store):
+        self.app_url = mini_app_url()
         self.settings = settings
         self.store = store
         self.flush_lock = asyncio.Lock()
@@ -76,6 +78,8 @@ class DeliveryService:
 
     def trip_keyboard(self, delivery):
         order_id = delivery["order_id"]
+        if self.app_url:
+            return self.chat_keyboard(order_id) if _chat_open(delivery) else None
         rows = []
         if _has_target_coordinates(delivery):
             query = f"{delivery['target_latitude']:.7f},{delivery['target_longitude']:.7f}"
@@ -95,7 +99,7 @@ class DeliveryService:
             rows.append(maps)
         if _chat_open(delivery):
             rows.append([InlineKeyboardButton("💬 Пайдаланыўшыға жазыў", callback_data=f"chat:{order_id}")])
-        if delivery["state"] != "arrived":
+        if not self.app_url and delivery["state"] != "arrived":
             rows.append([InlineKeyboardButton("✅ Жетип келдим", callback_data=f"darrive:{order_id}")])
         rows.extend(verification_buttons(delivery,order_id))
         return InlineKeyboardMarkup(rows)
@@ -111,11 +115,13 @@ class DeliveryService:
         rows = []
         if _chat_open(delivery):
             rows.append([InlineKeyboardButton("💬 Пайдаланыўшыға жазыў", callback_data=f"chat:{order['id']}")])
-        if delivery["state"] != "arrived":
+        if not self.app_url and delivery["state"] != "arrived":
             rows.append([InlineKeyboardButton("✅ Жетип келдим", callback_data=f"darrive:{order['id']}")])
         return rows
 
     def status_text(self, order_id):
+        if self.store.cancelled(order_id):
+            return "Буйыртпа бийкар етилди."
         delivery = self.store.delivery(order_id)
         if delivery is None:
             return ""
@@ -152,6 +158,11 @@ class DeliveryService:
         for i,r in enumerate(rows,1):
             lines.append(f"{i}. #{r['id']} · {r['full_name'][:32]} · {r['liters'] or '?'} литр")
         return "\n".join(lines)
+
+    async def route_command(self, update, context):
+        uid = update.effective_user.id
+        if self.store.has_role(uid, "courier"):
+            await update.effective_message.reply_text(self.route_text(uid)[:4000])
 
     async def deliveries(self, update, context):
         if not _private(update):
@@ -241,6 +252,12 @@ class DeliveryService:
     async def callback(self, update, context):
         query = update.callback_query
         data = query.data or ""
+        if data.startswith('claim:'):
+            raw=data[6:]
+            ok=bool(_private(update) and raw.isdigit() and self.store.claim_order(int(raw),query.from_user.id))
+            await query.answer('Буйыртпа қабыл етилди.' if ok else 'Буйыртпа алынған ямаса сиз ҳәзир бәнтсиз.',show_alert=True)
+            if ok: await self.flush(context.bot)
+            return True
         if data.startswith("offer:"):
             match=re.fullmatch(r"offer:(take|skip):([1-9][0-9]{0,17})",data)
             uid=query.from_user.id
@@ -262,7 +279,7 @@ class DeliveryService:
         if data.startswith("hand:"):
             number=data[5:]
             trip=self.store.delivery(int(number)) if re.fullmatch(r"[1-9][0-9]{0,11}",number) else None
-            if not (_private(update) and trip and trip["courier_id"]==query.from_user.id and trip["state"]=="arrived"):
+            if not (_private(update) and trip and not self.store.cancelled(trip["order_id"]) and trip["courier_id"]==query.from_user.id and trip["state"]=="arrived"):
                 await query.answer("Бул буйыртпа сизге тийисли емес.",show_alert=True)
                 return True
             with self.store.db:
@@ -560,6 +577,8 @@ class DeliveryService:
                     "Мәнзил текст пенен берилген, жетип келиў автомат белгиленбейди. "
                     "Жетип келгенде «Жетип келдим» түймесин басып тастыйықлаң."
                 )
+            if self.app_url:
+                arrival_help = "Жетип келгенде Mini App-та белгилең."
             text = (f"🚚 Буйыртпа #{order_id}: жеткериў басланды.\n"
                     f"👤 {delivery['customer_name']}\n📱 {delivery['customer_phone']}\n"
                     + (f"{delivery['liters']} литр\n" if delivery["liters"] else "")
@@ -581,10 +600,10 @@ class DeliveryService:
         if kind.startswith("assigned_") and slot not in (None,"now"):
             text += "\n📍 Клиент мәнзилде. " + WINDOWS[slot]
         if kind=="assigned_courier":
-            text += "\n" + self.route_text(delivery["courier_id"])[:1800] + "\n/yuk — машинадағы суў · /yetkazish — маршрут"
+            text += "\n" + self.route_text(delivery["courier_id"])[:1800] + ("\n/yuk — машинадағы суў · /marshrut — бағдар" if self.app_url else "\n/yuk — машинадағы суў · /yetkazish — маршрут")
         if kind=="arrived_courier":
             text = f"📍 #{order_id} мәнзилине жетип келдиңиз. Суўды берген соң тастыйықлаң.\n" + self.route_text(delivery["courier_id"])[:2000]
-            keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Суўды тапсырдым",callback_data=f"hand:{order_id}")],
+            keyboard = self.chat_keyboard(order_id) if self.app_url else InlineKeyboardMarkup([[InlineKeyboardButton("✅ Суўды тапсырдым",callback_data=f"hand:{order_id}")],
                                             *verification_buttons(delivery,order_id), *self.chat_keyboard(order_id).inline_keyboard])
         if kind.startswith("assigned_"):
             selected = self.store.chat_order(event["recipient_id"])
@@ -592,6 +611,13 @@ class DeliveryService:
                 kind == "assigned_courier" or not self.store.draft(event["recipient_id"])
             ):
                 text += f"\n💬 #{order_id} сәўбети ашық. Усы чатқа жазың. Шығыў: /suhbatni_yopish."
+        recipient = self.store.user(event["recipient_id"])
+        if recipient and recipient["language"] == "ru" and kind.endswith("_customer"):
+            if kind == "assigned_customer":
+                text = f"🚚 Заказ №{order_id} в пути. Курьер: {delivery['courier_name'] or delivery['courier_id']}. Его геопозиция появится в чате, когда он начнёт трансляцию."
+            else:
+                text = f"✅ Курьер прибыл по заказу №{order_id}. Чат с ним доступен ещё один час."
+            keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("Написать курьеру", callback_data=f"chat:{order_id}")]])
         await bot.send_message(event["recipient_id"], text, reply_markup=keyboard, disable_web_page_preview=True)
 
     async def _sync_map(self, bot, delivery):
@@ -710,11 +736,55 @@ class DeliveryService:
                 with db:
                     db.execute("UPDATE courier_offers SET sent=1 WHERE id=?",(offer["id"],))
 
+    async def courier_bulletins(self, bot):
+        db=self.store.db
+        with db:
+            db.execute("""INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind)
+                SELECT o.id,r.user_id,'new' FROM active_orders o CROSS JOIN staff_roles r
+                WHERE r.role='courier' AND o.user_id!=r.user_id
+                AND NOT EXISTS(SELECT 1 FROM order_nominees n WHERE n.order_id=o.id AND n.courier!=r.user_id)
+                AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.order_id=o.id)""")
+        for item in db.execute('SELECT * FROM courier_bulletins WHERE sent=0 AND retry<=? LIMIT 30',(time.time(),)).fetchall():
+            oid,uid,kind=item['order_id'],item['recipient_id'],item['kind']
+            trip=self.store.delivery(oid)
+            nominee=db.execute("SELECT courier FROM order_nominees WHERE order_id=?",(oid,)).fetchone()
+            if self.store.cancelled(oid) or not self.store.has_role(uid,'courier') or (kind=='new' and (trip or (nominee and nominee[0]!=uid))):
+                with db: db.execute('UPDATE courier_bulletins SET sent=1 WHERE order_id=? AND recipient_id=? AND kind=?',(oid,uid,kind))
+                continue
+            try:
+                if kind=='new':
+                    order=self.store.order(oid)
+                    await bot.send_message(uid,f"Жаңа буйыртпа #{oid} · {order['liters']} литр\n{order['delivery_address'] or 'Мәнзил картада көрсетилген'}",
+                        reply_markup=None if self.app_url else InlineKeyboardMarkup([[InlineKeyboardButton('Қабыл етиў',callback_data=f'claim:{oid}')]]))
+                else:
+                    await bot.send_message(uid,f"Буйыртпа #{oid} қабыл етилди. Жеткериўши: {trip['courier_name'] or trip['courier_id']}.")
+            except (Forbidden,BadRequest):
+                with db: db.execute('UPDATE courier_bulletins SET sent=1 WHERE order_id=? AND recipient_id=? AND kind=?',(oid,uid,kind))
+            except TelegramError as error:
+                delay=_seconds(error.retry_after)+1 if isinstance(error,RetryAfter) else 30
+                with db: db.execute('UPDATE courier_bulletins SET retry=? WHERE order_id=? AND recipient_id=? AND kind=?',(time.time()+delay,oid,uid,kind))
+                if isinstance(error,RetryAfter): return
+            else:
+                with db: db.execute('UPDATE courier_bulletins SET sent=1 WHERE order_id=? AND recipient_id=? AND kind=?',(oid,uid,kind))
+
     async def flush(self, bot):
         """Persisted events/last point survive restarts; network sends are retried."""
         async with self.flush_lock:
+            for entry in self.store.db.execute("""SELECT c.*,o.chat_id FROM order_cancellations c
+                    JOIN orders o ON o.id=c.order_id WHERE notified=0 LIMIT 20""").fetchall():
+                profile=self.store.user(entry["chat_id"])
+                label="Заказ отменён" if profile and profile["language"]=="ru" else "Буйыртпа бийкар етилди"
+                try:
+                    await bot.send_message(entry["chat_id"],f"{label} · #{entry['order_id']}\n{entry['reason']}")
+                except Forbidden:
+                    pass
+                except TelegramError:
+                    continue
+                with self.store.db:
+                    self.store.db.execute("UPDATE order_cancellations SET notified=1 WHERE order_id=?",(entry["order_id"],))
             self.store.dispatch_waiting()
             await self.send_offers(bot)
+            await self.courier_bulletins(bot)
             await self.route_notices(bot)
             for event in self.store.delivery_events_due():
                 delivery = self.store.delivery(event["order_id"])

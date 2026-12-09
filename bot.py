@@ -7,7 +7,6 @@ Tests: python -m unittest discover -s tests -v
 import asyncio
 import logging
 import math
-import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -15,7 +14,6 @@ from html import escape
 from pathlib import Path
 from weakref import WeakValueDictionary
 from urllib.parse import urlencode
-from urllib.parse import urlsplit
 
 from telegram import (
     BotCommand,
@@ -42,11 +40,12 @@ from telegram.ext import (
     filters,
 )
 
-from config import Settings, load_settings
+from config import mini_app_url, Settings, load_settings
 from database import Store
 from routing import WINDOWS, WATER_OPTIONS, LEGACY_WATER_OPTIONS, water_label
 from advertising import AD_BUTTON, Advertising
-from payments import METHODS, customer_payment, payment_text, verification_buttons
+from bot_language import LocalizedBot, actor, russian, source_button
+from payments import order_price, CARD_DETAILS, METHODS, customer_payment, payment_text, verification_buttons
 from reports import Reports
 from delivery import DeliveryService
 from locations import resolve_location, yandex_url
@@ -93,7 +92,7 @@ USERS_PAGE_SIZE = 8
 
 
 def liters_keyboard():
-    return ReplyKeyboardMarkup([["10 литр", "19 литр", "20 литр"], [CANCEL]], resize_keyboard=True, one_time_keyboard=True)
+    return ReplyKeyboardMarkup([["20 литр"], [CANCEL]], resize_keyboard=True, one_time_keyboard=True)
 
 
 def parse_liters(text):
@@ -112,11 +111,17 @@ def parse_liters(text):
 
 
 
-def water_keyboard(user_id, phone_message_id, method=None):
+def water_keyboard(user_id, phone_message_id, method, liters):
     prefix = f"bottle:{user_id}:{phone_message_id}:"
     choices = (("1-сүўрет · Тутқалы баклашка", "1"), ("2-сүўрет · Тутқасыз баклашка", "2"),
                (WATER_OPTIONS[0], "0"), (CANCEL, "cancel"))
-    rows = [[InlineKeyboardButton(label, callback_data=prefix + value)] for label, value in choices]
+    rows = []
+    for label, value in choices:
+        if value != "cancel" and float(liters) >= 20:
+            _, water, bottles = order_price(liters, int(value))
+            total = f"{water + bottles:,}".replace(",", " ")
+            label = f"{label} · {total} сум"
+        rows.append([InlineKeyboardButton(label, callback_data=prefix + value)])
     selected = method or "cash"
     rows.insert(-1, [InlineKeyboardButton(("✅ " if key == selected else "") + label,
                      callback_data=f"method:{user_id}:{phone_message_id}:{key}") for key,label in METHODS.items()])
@@ -185,7 +190,7 @@ def map_url(order):
     return "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": coordinates})
 
 
-def order_keyboard(order):
+def order_keyboard(order, *, show_payment=True):
     rows = []
     if order["latitude"] is not None:
         rows.append([InlineKeyboardButton("Google Maps", url=map_url(order))])
@@ -198,7 +203,8 @@ def order_keyboard(order):
             rows.append([button])
     if order["latitude"] is not None:
         rows.insert(0, [InlineKeyboardButton("📍 Telegram картасы", callback_data=f"point:{order['id']}")])
-    rows.extend(verification_buttons(order,order["id"]))
+    if show_payment:
+        rows.extend(verification_buttons(order,order["id"]))
     return InlineKeyboardMarkup(rows)
 
 
@@ -242,6 +248,7 @@ class AralBot:
         self.delivery_lock = asyncio.Lock()
         self.delivery = DeliveryService(settings, store)
         self.ads = Advertising(self)
+        self.app_url = mini_app_url()
 
     def is_admin(self, user_id: int) -> bool:
         return self.delivery.is_admin(user_id)
@@ -250,11 +257,77 @@ class AralBot:
         return self.is_admin(uid) or self.store.has_role(uid, "courier")
 
     def menu(self, uid):
+        if self.app_url:
+            rows = []
+            if self.is_admin(uid):
+                rows += [[USERS, REPORT], [AD_BUTTON]]
+            elif self.store.has_role(uid, "courier"):
+                rows.append([REPORT])
+            return ReplyKeyboardMarkup(rows, resize_keyboard=True) if rows else ReplyKeyboardRemove()
         if not self.is_admin(uid) and self.store.has_role(uid, "courier"):
             return ReplyKeyboardMarkup([[DELIVERIES, REPORT]], resize_keyboard=True)
         return home_keyboard(self.is_admin(uid))
 
+    async def choose_language(self, update, context=None):
+        profile = self.store.user(update.effective_user.id)
+        language = profile["language"] if profile else None
+        prompt = {"ru":"Выберите язык", "kaa":"Тилди таңлаң"}.get(language, "Тилди таңлаң · Выберите язык")
+        await update.effective_message.reply_text(
+            prompt,
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("Қарақалпақша", callback_data="lang:kaa"),
+                InlineKeyboardButton("Русский", callback_data="lang:ru"),
+            ]]),
+        )
+
+    def localized_app_url(self, language):
+        separator = "&" if "?" in self.app_url else "?"
+        return f"{self.app_url}{separator}lang={language}"
+
+    def app_launch(self, language):
+        russian = language == "ru"
+        label = "Открыть приложение" if russian else "Қосымшаны ашыў"
+        url = self.localized_app_url(language)
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=url))]])
+
+    async def language_selected(self, update, context):
+        query = update.callback_query
+        uid = query.from_user.id
+        if not query.message or query.message.chat.type != "private" or query.message.chat.id != uid:
+            await query.answer()
+            return
+        language = query.data.split(":")[1]
+        with self.store.db:
+            self.store.db.execute("INSERT INTO user_languages(language,user_id) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language", (language, uid))
+        await query.answer()
+        await self.refresh_commands(context.bot,uid)
+        if self.app_url:
+            await context.bot.set_chat_menu_button(chat_id=uid,menu_button=MenuButtonWebApp(
+                text="Заказать воду" if language=="ru" else "Суў буйыртыў", web_app=WebAppInfo(url=self.localized_app_url(language))))
+        text = ("Нажмите кнопку, чтобы открыть Арал Суўлары." if language == "ru" else
+                "Арал суўлары қосымшасын ашыў ушын түймени басың.")
+        if not self.app_url:
+            await query.edit_message_text("Язык сохранён." if language == "ru" else "Тил сақланды.")
+            await query.message.reply_text("Бас меню", reply_markup=self.menu(uid))
+            return
+        await query.edit_message_text(text, reply_markup=self.app_launch(language))
+        if self.is_staff(uid):
+            await query.message.reply_text("Меню" if language=="ru" else "Бас меню", reply_markup=self.menu(uid))
+
+    async def app_panel(self, update, context=None):
+        user = self.store.user(update.effective_user.id)
+        if not user or not user["language"]:
+            return await self.choose_language(update, context)
+        russian = user["language"] == "ru"
+        text = ("Откройте приложение. Изменить язык — /til." if russian else
+                "Қосымшаны ашың. Тилди өзгертиў: /til.")
+        if not self.is_staff(update.effective_user.id):
+            text += (" Другой объём воды — /litr." if russian else " Басқа литр муғдары ушын /litr.")
+        await update.effective_message.reply_text(text, reply_markup=self.app_launch(user["language"]))
+
     async def staff_panel(self, update):
+        if self.app_url:
+            return await self.app_panel(update)
         uid = update.effective_user.id
         text = ("Админ бөлими. /buyurtmalar · /yetkazish" if self.is_admin(uid) else
                 "🚚 Жеткериўши бөлими. /yetkazish — маршрут. /hisobot — Excel.")
@@ -263,20 +336,22 @@ class AralBot:
     async def refresh_commands(self, bot, uid):
         try:
             if self.is_admin(uid):
-                await set_admin_commands(bot, uid)
+                await set_admin_commands(bot, uid, self.app_url)
             elif self.store.has_role(uid, "courier"):
-                await bot.set_my_commands([BotCommand(name, description) for name, description in (
-                    ("start", "Жеткериўши бөлими"), ("yetkazish", "Бағдар ҳәм буйыртпалар"),
+                await bot.set_my_commands([BotCommand("marshrut" if self.app_url and name == "yetkazish" else name, description) for name, description in (
+                    ("til", "Тил"), ("start", "Жеткериўши бөлими"), ("yetkazish", "Бағдар ҳәм буйыртпалар"),
                     ("hisobot", "Excel есабаты"), ("yuk", "Машинадағы суў муғдары"),
                     ("suhbat", "Буйыртпашы менен сәўбет"), ("suhbatni_yopish", "Сәўбетти жабыў"),
-                    ("mening_id", "Telegram ID"), ("yordam", "Жәрдем"))], scope=BotCommandScopeChat(uid))
+                    ("mening_id", "Telegram ID"), ("yordam", "Жәрдем")) if not (self.app_url and name == "mening_id")], scope=BotCommandScopeChat(uid))
+            elif self.store.user(uid) and self.store.user(uid)["language"]:
+                await bot.set_my_commands(customer_commands(self.app_url), scope=BotCommandScopeChat(uid))
             else:
                 await bot.delete_my_commands(scope=BotCommandScopeChat(uid))
         except TelegramError as error:
             LOG.warning("Command menu refresh deferred: %s", type(error).__name__)
 
     def admin_order_keyboard(self, order, viewer=None):
-        rows = [list(row) for row in order_keyboard(order).inline_keyboard]
+        rows = [list(row) for row in order_keyboard(order, show_payment=not self.app_url).inline_keyboard]
         rows.extend(self.delivery.order_buttons(order, viewer or self.settings.admin_id))
         return InlineKeyboardMarkup(rows)
 
@@ -289,6 +364,7 @@ class AralBot:
         return text + ("\n\n" + escape(delivery_status) if delivery_status else "")
 
     async def track_user(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        actor.set(update.effective_user.id if update.effective_user else None)
         if update.message and (update.message.text or "").startswith("/"):
             context.user_data.pop("staff_action", None)
             context.user_data.pop("ad", None)
@@ -327,6 +403,8 @@ class AralBot:
             for item in self.store.due_notifications():
                 order = self.store.order(item["order_id"])
                 kind = item["kind"]
+                pricing = self.store.db.execute("SELECT * FROM order_prices WHERE order_id=?",(order["id"],)).fetchone()
+                total = f"{pricing['water_cost']+pricing['bottle_cost']:,}".replace(",", " ") if pricing else None
                 # Once accepted, a late 'waiting' receipt or new-order card is obsolete.
                 if order["status"] == "accepted" and kind != "customer_accepted":
                     self.store.notification_sent(item["id"])
@@ -343,12 +421,30 @@ class AralBot:
                             disable_web_page_preview=True,
                         )
                         self.store.save_admin_card(order["id"], self.settings.admin_id, card.message_id)
+                    elif self.store.user(order["user_id"])["language"] == "ru":
+                        accepted = kind == "customer_accepted"
+                        label = "принят" if accepted else "сохранён"
+                        text = f"Заказ №{order['id']} {label}."
+                        if order["liters"]:
+                            text += f" Объём: {order['liters']} л."
+                        if total:
+                            text += f"\nИтого: {total} сум."
+                        if order["payment_method"] == "card":
+                            if order["payment_verified_by"]:
+                                text += "\nОплата картой подтверждена."
+                            else:
+                                text += f"\nПеревод на карту: {CARD_DETAILS}. Реквизиты можно скопировать в приложении."
+                        elif order["payment_method"] == "cash":
+                            text += "\nОплата наличными."
+                        if order["slot"] not in (None, "now"):
+                            text += "\nКогда будете на месте, отправьте в этот чат трансляцию геопозиции."
+                        await bot.send_message(order["chat_id"],text,reply_markup=self.menu(order["user_id"]))
                     elif kind == "customer_receipt":
                         await bot.send_message(
                             chat_id=order["chat_id"],
                             text=(f"📝 Буйыртпаңыз #{order['id']} сақланды.\n"
                                   f"{order['liters'] + ' литр · ' if order['liters'] else ''}{water_label(order['water_option'])}\n"
-                                  + customer_payment(order) + "\n"
+                                  + customer_payment(order) + (f"\nЖәми: {total} сум" if total else "") + "\n"
                                   + ("🕒 " + WINDOWS[order["slot"]] + "\nМәнзилде екениңизди билдириў ушын 📎 → Location → Share live location жибериң.\n" if order["slot"] and order["slot"] != "now" else "")
                                   + "Бот жеткериўшини таңлайды. "
                                   "Буйыртпа қабыл етилгенде сизге хабар жиберемиз."),
@@ -387,7 +483,7 @@ class AralBot:
                     await bot.edit_message_text(
                         chat_id=card["admin_id"], message_id=card["message_id"],
                         text=f"Буйыртпа #{number} · {label}",
-                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                        reply_markup=None if self.app_url else InlineKeyboardMarkup([[InlineKeyboardButton(
                             "Буйыртпаны көриў", callback_data=f"view:{number}")]]),
                     )
                 except RetryAfter as error:
@@ -413,6 +509,9 @@ class AralBot:
                 continue
             try:
                 name = f"@{row['username']}" if row["username"] else row["full_name"].strip()
+                if self.store.user(row["chat_id"])["language"] == "ru":
+                    await context.bot.send_message(row["chat_id"], f"💧 Здравствуйте, {name}! Нужна вода? Для заказа нажмите /start.")
+                    continue
                 greeting = f"Сәлем, {name}!" if name else "Сәлем!"
                 await context.bot.send_message(row["chat_id"], f"💧 {greeting} Суў керек пе? Суўыңыз таўсылып атырған болса, "
                                                "буйыртпа бериў ушын /start түймесин басың.")
@@ -435,10 +534,17 @@ class AralBot:
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         self.store.stop_chat(user.id)
-        if self.is_staff(user.id):
+        if self.is_staff(user.id) or (self.store.user(user.id) and self.store.user(user.id)["language"]=="ru"):
             await self.refresh_commands(context.bot,user.id)
         self.store.revive_notifications(user.id, self.settings.admin_id)
         self.store.revive_delivery_events(user.id)
+        if self.app_url:
+            if self.is_staff(user.id) and self.store.user(user.id)["language"]:
+                await update.message.reply_text("Бас меню", reply_markup=self.menu(user.id))
+            await self.app_panel(update)
+            await self.deliver(context.bot)
+            await self.delivery.flush(context.bot)
+            return
         if self.is_admin(user.id):
             with self.store.db:
                 self.store.db.execute("UPDATE staff_notices SET retry_at=0 WHERE user_id=?", (user.id,))
@@ -456,7 +562,7 @@ class AralBot:
                 "/suhbat НОМЕР — буйыртпашы менен чат\n"
                 "/suhbatni_yopish — чаттан шығыў\n"
                 "/mening_id — Telegram ID",
-                reply_markup=home_keyboard(True),
+                reply_markup=self.menu(update.effective_user.id),
             )
             await self.deliver(context.bot)
             await self.delivery.flush(context.bot)
@@ -473,6 +579,11 @@ class AralBot:
         if self.is_staff(update.effective_user.id):
             await self.staff_panel(update)
             return
+        # Telegram's native request_location keyboard is unavailable in Telegram
+        # Desktop. When the Mini App is configured, send every customer through its
+        # HTTPS geolocation flow instead of leaving desktop users stuck at the pin step.
+        if self.app_url:
+            return await self.app_panel(update, context)
         self.store.stop_chat(update.effective_user.id)
         if not self.settings.admin_id:
             await update.message.reply_text(
@@ -548,12 +659,12 @@ class AralBot:
         self.store.stop_chat(update.effective_user.id)
         self.store.cancel_draft(update.effective_user.id)
         if self.is_admin(update.effective_user.id):
-            await update.message.reply_text("Админ бөлими.", reply_markup=home_keyboard(True))
+            await update.message.reply_text("Админ бөлими.", reply_markup=self.menu(update.effective_user.id))
             return
         await update.message.reply_text(
             "Жаңа буйыртпаны толтырыў тоқтатылды.\n"
             "Алдын жиберилген буйыртпалар өзгермейди.",
-            reply_markup=home_keyboard(self.is_admin(update.effective_user.id)),
+            reply_markup=self.menu(update.effective_user.id),
         )
 
     async def status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -563,7 +674,7 @@ class AralBot:
         if self.is_admin(update.effective_user.id):
             await update.message.reply_text(
                 "Буйыртпаларды /buyurtmalar, жеткериўди /yetkazish арқалы басқарың.",
-                reply_markup=home_keyboard(True),
+                reply_markup=self.menu(update.effective_user.id),
             )
             return
         self.store.revive_notifications(update.effective_user.id, self.settings.admin_id)
@@ -599,6 +710,8 @@ class AralBot:
         await self.delivery.flush(context.bot)
 
     async def help(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if self.app_url:
+            return await self.app_panel(update)
         if self.store.has_role(update.effective_user.id, "courier") and not self.is_admin(update.effective_user.id):
             await self.staff_panel(update)
             return
@@ -611,7 +724,7 @@ class AralBot:
                 "Жеткериўшини бот таңлайды. Буйыртпаны жеткериўши қабыл етеди. "
                 "Жанлы излеў ушын телефонда 📎 → Location → Share Live Location таңлаң. "
                 "Жеткериў ўақтында орныңыз тек сол буйыртпашыға көринеди.",
-                reply_markup=home_keyboard(True),
+                reply_markup=self.menu(update.effective_user.id),
             )
             return
         await update.message.reply_text(
@@ -751,11 +864,11 @@ class AralBot:
             LOG.warning("Bottle photos unavailable: %s", type(error).__name__)
             prompt = "Суўды қалай жеткеремиз? Бир түймени басың."
         prompt = f"{draft['liters']} литр. Төлем усылын, соң ыдысты таңлаң." + "\n" + prompt + "\n🕒 Басқа ўақытта керек болса: /vaqt"
-        await message.reply_text(prompt, reply_markup=water_keyboard(message.chat_id, draft["phone_message_id"], draft["payment_method"]))
+        await message.reply_text(prompt, reply_markup=water_keyboard(message.chat_id, draft["phone_message_id"], draft["payment_method"], draft["liters"]))
 
     async def receive(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         message, user = update.message, update.effective_user
-        button = LEGACY_BUTTONS.get(message.text, message.text)
+        button = LEGACY_BUTTONS.get(message.text, source_button(message.text))
         if button == AD_BUTTON:
             await self.ads.start(update,context)
             return
@@ -768,6 +881,8 @@ class AralBot:
             await self.staff_action(update, context, pending, (message.text or "").split())
             return
         context.user_data.pop("staff_action", None)
+        if self.app_url and button in (NEW_ORDER, STATUS, ADMIN_ORDERS, DELIVERIES):
+            return await self.app_panel(update)
         if button == NEW_ORDER:
             await self.new_order(update, context)
             return
@@ -813,7 +928,7 @@ class AralBot:
                 await message.reply_text("📎 → Location арқалы картада жеткериў орнын белгилеп жибериң.",
                                          reply_markup=location_keyboard())
             else:
-                await message.reply_text("Бас меню", reply_markup=home_keyboard(self.is_admin(user.id)))
+                await message.reply_text("Бас меню", reply_markup=self.menu(user.id))
             return
         if location_action:
             self.store.stop_chat(user.id)
@@ -822,12 +937,14 @@ class AralBot:
         if not draft and not location_action and not static_pin and await self.delivery.receive(update, context):
             return
         if not draft:
+            if self.app_url:
+                return await self.app_panel(update)
             if location or location_action:
                 self.store.begin_draft(user.id)
                 draft = self.store.draft(user.id)
             else:
                 await message.reply_text(
-                    "Жаңа буйыртпа ушын /buyurtma жибериң.", reply_markup=home_keyboard(),
+                    "Жаңа буйыртпа ушын /buyurtma жибериң.", reply_markup=self.menu(user.id),
                 )
                 return
         if button in (ADDRESS, MANUAL_LOCATION, LOCATION):
@@ -852,7 +969,7 @@ class AralBot:
             if saved_phone:
                 await message.reply_text(
                     f"📍 Локацияңыз сақланды. 📱 {saved_phone}\n"
-                    "Неше литр суў керек?\n"
+                    "Неше литр суў керек? Кеминде 20 литр.\n"
                     "Нөмир өзгерген болса, жаңа нөмирди жибериң.", reply_markup=liters_keyboard())
                 return
             await message.reply_text(
@@ -876,11 +993,11 @@ class AralBot:
         changing_phone = message.contact or normalize_phone(message.text)
         if draft["checkout_phone"] and not draft["liters"] and not changing_phone:
             liters = parse_liters(message.text)
-            if liters:
+            if liters and float(liters)>=20:
                 self.store.set_liters(user.id, liters)
                 await self.show_bottles(message, self.store.draft(user.id))
             else:
-                await message.reply_text("Неше литр суў керек? Мысалы: 19 ямаса 18,5.", reply_markup=liters_keyboard())
+                await message.reply_text("Неше литр суў керек? Кеминде 20 литр (8 000 сум).", reply_markup=liters_keyboard())
             return
         if draft["checkout_phone"] and (button in WATER_OPTIONS or button in ("1", "2")):
             option = WATER_OPTIONS[int(message.text)] if button in ("1", "2") else button
@@ -905,7 +1022,7 @@ class AralBot:
             raw = message.text or ""
         phone = normalize_phone(raw)
         if not phone and draft["checkout_phone"]:
-            await message.reply_text("Суўды қалай жеткеремиз? Бир түймени басың.", reply_markup=water_keyboard(user.id, draft["phone_message_id"], draft["payment_method"]))
+            await message.reply_text("Суўды қалай жеткеремиз? Бир түймени басың.", reply_markup=water_keyboard(user.id, draft["phone_message_id"], draft["payment_method"], draft["liters"]))
             return
         if not phone:
             await message.reply_text(
@@ -915,11 +1032,11 @@ class AralBot:
             )
             return
         if self.store.save_checkout_phone(user.id, phone, message.message_id):
-            await message.reply_text("Неше литр суў керек? Түймени басың ямаса муғдарын жазың.",
+            await message.reply_text("Неше литр суў керек? Кеминде 20 литр. Түймени басың ямаса муғдарын жазың.",
                                      reply_markup=liters_keyboard())
 
     def submit_water_choice(self, user, draft, option):
-        if self.is_staff(user.id):
+        if self.is_staff(user.id) or not draft["liters"] or float(draft["liters"]) < 20:
             return None
         return self.store.submit(user_id=user.id, chat_id=user.id, full_name=user.full_name,
                                  username=user.username, phone=draft["checkout_phone"],
@@ -955,7 +1072,7 @@ class AralBot:
             self.store.db.execute("UPDATE drafts SET slot=? WHERE user_id=?",(parts[3],uid))
         await query.answer()
         await query.edit_message_text(f"{draft['liters']} литр" + "\n🕒 " + WINDOWS[parts[3]] +
-                                      "\nСуўды қалай жеткеремиз?",reply_markup=water_keyboard(uid, draft["phone_message_id"], draft["payment_method"]))
+                                      "\nСуўды қалай жеткеремиз?",reply_markup=water_keyboard(uid, draft["phone_message_id"], draft["payment_method"], draft["liters"]))
 
     async def bottle_callback(self, query, context):
         match = re.fullmatch(r"bottle:([0-9]+):([0-9]+):(0|1|2|cancel)", query.data)
@@ -968,6 +1085,11 @@ class AralBot:
             await query.answer("Бул таңлаў ескирген. Жаңа буйыртпа ушын /buyurtma.", show_alert=True)
             return
         cancelled = match[3] == "cancel"
+        if not cancelled and float(draft["liters"])<20:
+            self.store.set_liters(user.id,None)
+            await query.answer("Кеминде 20 литр (8 000 сум).",show_alert=True)
+            await query.message.reply_text("Кеминде 20 литр (8 000 сум).",reply_markup=liters_keyboard())
+            return
         if cancelled:
             self.store.cancel_draft(user.id)
             text = "Буйыртпа бийкар етилди."
@@ -981,7 +1103,7 @@ class AralBot:
         except TelegramError as error:
             LOG.warning("Bottle selection display unavailable: %s", type(error).__name__)
         if cancelled:
-            await query.message.reply_text("Бас меню", reply_markup=home_keyboard())
+            await query.message.reply_text("Бас меню", reply_markup=self.menu(user.id))
         else:
             await self.delivery.flush(context.bot)
             await self.deliver(context.bot)
@@ -1002,7 +1124,7 @@ class AralBot:
                         self.store.db.execute("UPDATE drafts SET payment_method=? WHERE user_id=?", (match[3],uid))
                     await query.answer(METHODS[match[3]])
                     if (draft["payment_method"] or "cash") != match[3]:
-                        await query.edit_message_reply_markup(reply_markup=water_keyboard(uid,int(match[2]),match[3]))
+                        await query.edit_message_reply_markup(reply_markup=water_keyboard(uid,int(match[2]),match[3],draft["liters"]))
                     return
             bank = re.fullmatch(r"bank:([1-9][0-9]{0,11})",data)
             if bank:
@@ -1011,7 +1133,7 @@ class AralBot:
                 if self.is_admin(uid) or (self.store.has_role(uid,"courier") and trip and trip["courier_id"] == uid):
                     with self.store.db:
                         changed = self.store.db.execute("""UPDATE orders SET payment_verified_by=? WHERE id=?
-                            AND payment_method='card' AND payment_verified_by IS NULL""",(uid,order_id)).rowcount
+                            AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL""",(uid,order_id)).rowcount
                     await query.answer("Төлем тастыйықланды." if changed else "Қайта тастыйықлаў талап етилмейди.",show_alert=True)
                     if changed:
                         await context.bot.send_message(self.store.order(order_id)["chat_id"],f"✅ #{order_id} · Карта төлеми тастыйықланды.")
@@ -1088,9 +1210,26 @@ class AralBot:
                 pass
 
 
-async def set_admin_commands(bot, user_id):
-    await bot.set_my_commands(
-        [BotCommand("start", "Админ бөлими"),
+def customer_commands(app_url):
+    commands = [
+        BotCommand("start", "Баслаў"),
+        BotCommand("buyurtma", "Жаңа буйыртпа"),
+        BotCommand("vaqt", "Жеткериў ўақтын таңлаў"),
+        BotCommand("holat", "Буйыртпамның жағдайы"),
+        BotCommand("bekor", "Бийкар етиў"),
+        BotCommand("mening_id", "Telegram ID"),
+        BotCommand("yordam", "Жәрдем"),
+        BotCommand("yetkazish", "Жеткериўлер"),
+        BotCommand("suhbat", "Жеткериўши менен сәўбет"),
+        BotCommand("suhbatni_yopish", "Сәўбетти жабыў"),
+    ]
+    if app_url:
+        commands = [c for c in commands if c.command not in {"buyurtma","vaqt","holat","yetkazish","mening_id"}]
+    return [*commands, BotCommand("til","Тил")]
+
+
+async def set_admin_commands(bot, user_id, app_url=None):
+    commands = [BotCommand("start", "Админ бөлими"),
          BotCommand("reklama","Реклама жибериў"),
          BotCommand("hisobot", "Улыўма Excel есабаты"),
          BotCommand("admin_qoshish", "Админ қосыў"),
@@ -1104,9 +1243,11 @@ async def set_admin_commands(bot, user_id):
          BotCommand("suhbat", "Буйыртпашы менен сәўбет"),
          BotCommand("suhbatni_yopish", "Сәўбетти жабыў"),
          BotCommand("mening_id", "Telegram ID"),
-         BotCommand("yordam", "Жәрдем")],
-        scope=BotCommandScopeChat(user_id),
-    )
+         BotCommand("yordam", "Жәрдем")]
+    if app_url:
+        commands = [c for c in commands if c.command not in {"buyurtmalar", "yetkazish", "mening_id"}]
+    commands.append(BotCommand("til","Тил"))
+    await bot.set_my_commands(commands, scope=BotCommandScopeChat(user_id))
 
 
 def build_application(settings: Settings, store: Store, *, request=None):
@@ -1116,28 +1257,11 @@ def build_application(settings: Settings, store: Store, *, request=None):
     reports = Reports(service)
 
     async def post_init(app):
-        commands = [
-            BotCommand("start", "Баслаў"),
-            BotCommand("buyurtma", "Жаңа буйыртпа"),
-            BotCommand("vaqt", "Жеткериў ўақтын таңлаў"),
-            BotCommand("holat", "Буйыртпамның жағдайы"),
-            BotCommand("bekor", "Бийкар етиў"),
-            BotCommand("mening_id", "Telegram ID"),
-            BotCommand("yordam", "Жәрдем"),
-            BotCommand("yetkazish", "Жеткериўлер"),
-            BotCommand("suhbat", "Жеткериўши менен сәўбет"),
-            BotCommand("suhbatni_yopish", "Сәўбетти жабыў"),
-        ]
         try:
-            await app.bot.set_my_commands(commands)
-            miniapp_url = os.environ.get("MINI_APP_URL", "").strip()
-            if miniapp_url:
-                parsed = urlsplit(miniapp_url)
-                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
-                    await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
-                        text="Суў буйыртыў", web_app=WebAppInfo(url=miniapp_url)))
-                else:
-                    LOG.warning("MINI_APP_URL must be a public HTTPS URL")
+            await app.bot.set_my_commands(customer_commands(service.app_url))
+            if service.app_url:
+                await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+                    text="Суў буйыртыў", web_app=WebAppInfo(url=service.app_url)))
             if settings.admin_id:
                 for uid in {settings.admin_id, *store.staff_ids("admin"), *store.staff_ids("courier")}:
                     await service.refresh_commands(app.bot, uid)
@@ -1147,10 +1271,8 @@ def build_application(settings: Settings, store: Store, *, request=None):
     async def post_shutdown(app):
         store.close()
 
-    builder = (Application.builder().token(settings.token).concurrent_updates(ChatUpdateProcessor())
+    builder = (Application.builder().bot(LocalizedBot(settings,store,request)).concurrent_updates(ChatUpdateProcessor())
                .post_init(post_init).post_shutdown(post_shutdown))
-    if request is not None:  # Allows integration tests without contacting Telegram.
-        builder.request(request).get_updates_request(request)
     app = builder.build()
     app.bot_data["aral"] = service
     private = filters.ChatType.PRIVATE
@@ -1166,8 +1288,15 @@ def build_application(settings: Settings, store: Store, *, request=None):
         ("deliveries", service.delivery.deliveries),
         ("chat", service.delivery.chat), ("endchat", service.delivery.endchat),
     ]:
+        if service.app_url and name in {"orders", "deliveries", "order"}:
+            handler = service.app_panel
         app.add_handler(CommandHandler([name, COMMAND_ALIASES[name]] if name in COMMAND_ALIASES else name, handler, filters=private))
-    app.add_handler(MessageHandler(private & filters.UpdateType.MESSAGE & filters.Text([REPORT, "📊 Hisobot"]), reports.command))
+    app.add_handler(CommandHandler("til", service.choose_language, filters=private))
+    app.add_handler(CallbackQueryHandler(service.language_selected, pattern=r"^lang:(kaa|ru)$"))
+    if service.app_url:
+        app.add_handler(CommandHandler("litr", service.new_order, filters=private))
+        app.add_handler(CommandHandler("marshrut", service.delivery.route_command, filters=private))
+    app.add_handler(MessageHandler(private & filters.UpdateType.MESSAGE & filters.Text([REPORT, russian(REPORT), "📊 Hisobot"]), reports.command))
     app.add_handler(CallbackQueryHandler(service.ads.callback,pattern=r"^ad:"))
     app.add_handler(CallbackQueryHandler(reports.callback,pattern=r"^report:(kun|hafta|oy):(current|previous)$"))
     app.add_handler(CallbackQueryHandler(service.callback))

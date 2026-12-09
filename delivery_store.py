@@ -28,6 +28,18 @@ class DeliveryStore(RouteStore):
 
     def _init_deliveries(self):
         self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS order_prices (
+                order_id INTEGER PRIMARY KEY REFERENCES orders(id), bottle_count INTEGER NOT NULL,
+                water_cost INTEGER NOT NULL, bottle_cost INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS order_cancellations (
+                order_id INTEGER PRIMARY KEY REFERENCES orders(id), actor INTEGER NOT NULL, reason TEXT NOT NULL,
+                created REAL NOT NULL, notified INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS order_nominees (
+                order_id INTEGER PRIMARY KEY REFERENCES orders(id), courier INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS pump_awards (
+                order_id INTEGER PRIMARY KEY REFERENCES orders(id), quantity INTEGER NOT NULL);
+            CREATE VIEW IF NOT EXISTS active_orders AS SELECT * FROM orders WHERE id NOT IN
+                (SELECT order_id FROM order_cancellations);
             CREATE TABLE IF NOT EXISTS admin_cards (
                 order_id INTEGER NOT NULL REFERENCES orders(id), admin_id INTEGER NOT NULL,
                 message_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
@@ -38,6 +50,10 @@ class DeliveryStore(RouteStore):
                 user_id INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','courier')),
                 PRIMARY KEY(user_id,role)
             );
+            CREATE TABLE IF NOT EXISTS courier_bulletins(
+                order_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL, kind TEXT NOT NULL,
+                sent INTEGER NOT NULL DEFAULT 0, retry REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY(order_id,recipient_id,kind));
             CREATE TABLE IF NOT EXISTS staff_notices (
                 order_id INTEGER NOT NULL REFERENCES orders(id), user_id INTEGER NOT NULL,
                 retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(order_id,user_id)
@@ -154,12 +170,14 @@ class DeliveryStore(RouteStore):
 
     def active_delivery(self, courier_id: int):
         return self.db.execute(
-            _DELIVERY_SELECT + " WHERE d.courier_id=? AND d.state!='arrived'",
+            _DELIVERY_SELECT + " WHERE d.courier_id=? AND d.state!='arrived' AND d.order_id NOT IN (SELECT order_id FROM order_cancellations)",
             (courier_id,),
         ).fetchone()
 
     def deliveries_for(self, user_id: int, admin: bool = False):
-        condition = "" if admin else " WHERE (d.courier_id=? OR o.user_id=?)"
+        condition = " WHERE d.order_id NOT IN (SELECT order_id FROM order_cancellations)"
+        if not admin:
+            condition += " AND (d.courier_id=? OR o.user_id=?)"
         params = () if admin else (user_id, user_id)
         return self.db.execute(
             _DELIVERY_SELECT + condition
@@ -169,26 +187,44 @@ class DeliveryStore(RouteStore):
 
     def admin_orders(self, limit: int = 20):
         return self.db.execute("""
-            SELECT o.* FROM orders AS o LEFT JOIN deliveries AS d ON d.order_id=o.id
+            SELECT o.* FROM active_orders AS o LEFT JOIN deliveries AS d ON d.order_id=o.id
             WHERE d.order_id IS NULL OR d.state!='arrived'
             ORDER BY (o.status='accepted'), o.id LIMIT ?
         """, (limit,)).fetchall()
 
     def admin_order_count(self) -> int:
         return self.db.execute("""
-            SELECT COUNT(*) FROM orders AS o LEFT JOIN deliveries AS d ON d.order_id=o.id
+            SELECT COUNT(*) FROM active_orders AS o LEFT JOIN deliveries AS d ON d.order_id=o.id
             WHERE d.order_id IS NULL OR d.state!='arrived'
         """).fetchone()[0]
 
     def ready_delivery_orders(self, limit: int = 10):
         return self.db.execute("""
-            SELECT o.* FROM orders AS o LEFT JOIN deliveries AS d ON d.order_id=o.id
+            SELECT o.* FROM active_orders AS o LEFT JOIN deliveries AS d ON d.order_id=o.id
             WHERE d.order_id IS NULL
             ORDER BY o.id DESC LIMIT ?
         """, (limit,)).fetchall()
 
     def dispatch_waiting(self):
         self.dispatch_routes()
+
+    def claim_order(self, order_id, courier_id):
+        """Single winner across Mini App and Telegram, preserving delivery capacity checks."""
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            if not self.has_role(courier_id,'courier') or self.delivery(order_id):
+                return False
+            order=self.order(order_id)
+            nominee=self.db.execute("SELECT courier FROM order_nominees WHERE order_id=?",(order_id,)).fetchone()
+            if self.cancelled(order_id) or (nominee and nominee[0]!=courier_id) or not order or order['user_id']==courier_id:
+                return False
+            self.db.execute('INSERT OR IGNORE INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)',
+                            (order_id,courier_id,time.time()+60))
+            offer=self.db.execute('SELECT id FROM courier_offers WHERE order_id=? AND uid=?',(order_id,courier_id)).fetchone()
+            if not offer:
+                return False
+            entry=self.db.execute('SELECT * FROM courier_offers WHERE id=?',(offer['id'],)).fetchone()
+            return self.confirm_offer(entry)
 
     def assign_delivery(self, order_id: int, courier_id: int, *, connect_chat=False, route_ml=None, offer_id=None) -> bool:
         """Start an accepted order; caller must authorize the configured admin."""
@@ -206,19 +242,20 @@ class DeliveryStore(RouteStore):
                         self.db.execute("INSERT OR IGNORE INTO outbox(order_id,kind) VALUES(?,'customer_accepted')",(order_id,))
                 cursor = self.db.execute("""
                     INSERT INTO deliveries(order_id, courier_id, assigned_at)
-                    SELECT id, ?, ? FROM orders
-                    WHERE id=? AND status='accepted' AND user_id!=?
+                    SELECT id, ?, ? FROM active_orders
+                    WHERE NOT EXISTS(SELECT 1 FROM order_nominees n WHERE n.order_id=active_orders.id AND n.courier!=?) AND id=? AND status='accepted' AND user_id!=?
                       AND NOT EXISTS (SELECT 1 FROM deliveries WHERE order_id=?)
                       AND (EXISTS (SELECT 1 FROM loads WHERE uid=? AND available_ml>=?) OR NOT EXISTS (
-                          SELECT 1 FROM deliveries WHERE courier_id=? AND state!='arrived'
+                          SELECT 1 FROM deliveries WHERE courier_id=? AND state!='arrived' AND order_id NOT IN (SELECT order_id FROM order_cancellations)
                       ))
-                """, (courier_id, time.time(), order_id, courier_id, order_id, courier_id, route_ml, courier_id))
+                """, (courier_id, time.time(), courier_id, order_id, courier_id, order_id, courier_id, route_ml, courier_id))
                 if cursor.rowcount != 1:
                     raise sqlite3.IntegrityError("Unavailable delivery")
                 if route_ml is not None and self.db.execute("SELECT 1 FROM loads WHERE uid=?", (courier_id,)).fetchone():
                     if not self.db.execute("UPDATE loads SET available_ml=available_ml-? WHERE uid=? AND available_ml>=?",
                                            (route_ml,courier_id,route_ml)).rowcount:
                         raise sqlite3.IntegrityError("Insufficient water")
+                    self.db.execute("INSERT INTO water_reservations VALUES(?,?)",(order_id,route_ml))
                     self.db.execute("""UPDATE deliveries SET (latitude,longitude,accuracy,updated_at,live_until,
                         source_message_id,last_update_id,state)=(SELECT lat,lon,accuracy,observed,expiry,source,seq,
                         'en_route' FROM loads WHERE uid=?) WHERE order_id=? AND EXISTS (SELECT 1 FROM loads
@@ -240,6 +277,10 @@ class DeliveryStore(RouteStore):
             return False
 
     def _enqueue_delivery_events(self, order_id: int, action: str):
+        if action == 'assigned':
+            self.db.execute("""INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind)
+                SELECT ?,user_id,'claimed' FROM staff_roles WHERE role IN ('admin','courier')""",(order_id,))
+
         self.db.execute("""
             INSERT OR IGNORE INTO delivery_events(order_id, kind, recipient_id)
             SELECT d.order_id, ?, o.chat_id FROM deliveries AS d
@@ -264,7 +305,7 @@ class DeliveryStore(RouteStore):
                 UPDATE deliveries SET state='en_route', latitude=?, longitude=?, accuracy=?,
                     updated_at=?, source_message_id=?, live_until=?, last_update_id=?,
                     tracking_stopped=0
-                WHERE order_id=? AND courier_id=? AND state!='arrived'
+                WHERE order_id=? AND courier_id=? AND state!='arrived' AND order_id NOT IN (SELECT order_id FROM order_cancellations)
                   AND last_update_id<? AND CAST(assigned_at AS INTEGER)<=?
                   AND (updated_at IS NULL OR updated_at<=?)
                   AND (source_message_id IS NULL OR source_message_id<=?)
@@ -278,7 +319,7 @@ class DeliveryStore(RouteStore):
         with self.db:
             cursor = self.db.execute("""
                 UPDATE deliveries SET state='arrived', arrived_at=?, tracking_stopped=1
-                WHERE order_id=? AND courier_id=? AND state!='arrived'
+                WHERE order_id=? AND courier_id=? AND state!='arrived' AND order_id NOT IN (SELECT order_id FROM order_cancellations)
             """, (time.time(), order_id, courier_id))
             if cursor.rowcount != 1:
                 return False
@@ -365,7 +406,7 @@ class DeliveryStore(RouteStore):
                 INSERT INTO delivery_chats(user_id, order_id, started_at)
                 SELECT ?, d.order_id, ? FROM deliveries AS d
                 JOIN orders AS o ON o.id=d.order_id
-                WHERE d.order_id=? AND (?=d.courier_id OR ?=o.user_id)
+                WHERE d.order_id NOT IN (SELECT order_id FROM order_cancellations) AND d.order_id=? AND (?=d.courier_id OR ?=o.user_id)
                   AND (d.state!='arrived' OR d.arrived_at>=?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     order_id=excluded.order_id, started_at=excluded.started_at
@@ -395,7 +436,7 @@ class DeliveryStore(RouteStore):
                 SELECT ?, ?, d.order_id, ? FROM deliveries AS d
                 JOIN orders AS o ON o.id=d.order_id
                 JOIN delivery_chats AS c ON c.order_id=d.order_id AND c.user_id=?
-                WHERE d.order_id=? AND (?=d.courier_id OR ?=o.user_id)
+                WHERE d.order_id NOT IN (SELECT order_id FROM order_cancellations) AND d.order_id=? AND (?=d.courier_id OR ?=o.user_id)
                   AND (d.state!='arrived' OR d.arrived_at>=?)
             """, (sender_id, source_message_id, now, sender_id, order_id,
                   sender_id, sender_id, now - CHAT_GRACE_SECONDS))

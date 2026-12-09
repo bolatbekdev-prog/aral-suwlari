@@ -52,6 +52,94 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(code,200,result)
         return result['id']
 
+    def test_prices_loyalty_and_reasoned_cancellation(self):
+        def place(sequence,liters,bottle,count):
+            request=dict(self.order,request_id=f'purchase-{sequence:012}',liters=liters,quantity=1,
+                         bottle=bottle,bottle_count=count)
+            code,data=self.call('/api/orders',request)
+            self.assertEqual(code,200,data)
+            return data['id']
+        def records():
+            return {r['id']:r for r in self.call('/api/orders')[1]['orders']}
+        def action(oid,action,uid,body=None):
+            return self.call(f'/api/orders/{oid}/{action}',body or {},uid=uid)[0]
+        self.assertEqual(self.call('/api/orders',dict(self.order,liters=19,quantity=1))[0],400)
+        first=place(1,20,2,1)
+        self.assertEqual(records()[first]['water_cost']+records()[first]['bottle_cost'],48000)
+        for a in ('accept','arrive','deliver'): self.assertEqual(action(first,a,3),200)
+        second=place(2,80,1,4)
+        self.assertEqual(records()[second]['bottle_cost'],240000)
+        self.assertEqual(records()[second]['pumps'],1)
+        for a in ('accept','arrive','deliver'): self.assertEqual(action(second,a,3),200)
+        self.assertEqual(action(second,'deliver',3),409)
+        self.assertEqual(self.call('/api/me')[1]['purchased'],5)
+        third=place(3,21,0,0)
+        self.assertEqual(records()[third]['bottle_cost'],0)
+        self.assertEqual(records()[third]['water_cost'],8400)
+        self.assertEqual(action(third,'assign',2,{'courier_id':4}),200)
+        self.assertEqual(action(third,'accept',3),409)
+        self.assertEqual(action(third,'accept',4),200)
+        self.assertEqual(action(third,'cancel',3,{'reason':'reason'}),403)
+        self.assertEqual(action(third,'cancel',4,{'reason':'  '}),400)
+        self.assertEqual(action(third,'cancel',4,{'reason':'Клиент перенёс заказ'}),200)
+        self.assertEqual(records()[third]['reason'],'Клиент перенёс заказ')
+        self.assertEqual(records()[third]['state'],'cancelled')
+        for a in ('accept','arrive','deliver','payment'): self.assertEqual(action(third,a,4),409)
+        self.assertEqual(self.call('/api/me')[1]['purchased'],5)
+        fourth=place(4,40,2,2)
+        self.assertEqual(action(fourth,'cancel',2,{'reason':'Дубликат'}),200)
+        self.assertEqual(action(second,'cancel',2,{'reason':'late'}),409)
+
+    def test_admin_only_fresh_courier_positions(self):
+        s=self.app.connection()
+        with s.db:
+            s.db.execute('INSERT INTO loads(uid,available_ml,lat,lon,observed,expiry) VALUES(3,650000,42,59,?,?)',
+                         (time.time(),time.time()+60))
+        self.assertEqual(self.call('/api/couriers',uid=3)[0],403)
+        def position():
+            return next(c for c in self.call('/api/couriers',uid=2)[1]['couriers'] if c['user_id']==3)['lat']
+        self.assertEqual(position(),42)
+        with s.db: s.db.execute('UPDATE loads SET expiry=1')
+        self.assertIsNone(position())
+        s.close()
+
+    def test_coordinates_replace_required_street_address(self):
+        params=dict(self.order, address='', latitude=42.46, longitude=59.61)
+        self.assertEqual(self.call('/api/orders',dict(params, longitude=None))[0],400)
+        self.assertEqual(self.call('/api/orders',dict(params, latitude=None,longitude=None))[0],400)
+        status,result=self.call('/api/orders',params)
+        self.assertEqual(status,200)
+        _,data=self.call('/api/orders')
+        order=data['orders'][0]
+        self.assertEqual((order['latitude'],order['longitude']),(42.46,59.61))
+        self.assertIn('42.460000',order['delivery_address'])
+
+    def test_healthz_checks_database(self):
+        status, result = self.call('/healthz')
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {'ok': True, 'database': 'ok'})
+
+    def test_customer_sees_live_courier_location_only_on_owned_order(self):
+        oid = self.create()
+        endpoint = f'/api/orders/{oid}'
+        self.assertEqual(self.call(endpoint + '/assign', {'courier_id': 3}, uid=2)[0], 200)
+        self.assertEqual(self.call(endpoint + '/accept', {}, uid=3)[0], 200)
+        s = self.app.connection()
+        try:
+            point_time = time.time()
+            with s.db:
+                s.db.execute("UPDATE deliveries SET latitude=?,longitude=?,updated_at=? WHERE order_id=?",
+                             (42.46, 59.61, point_time, oid))
+            s.track_user(user_id=5, chat_id=5, full_name='Other customer', username=None)
+        finally:
+            s.close()
+
+        orders = self.call('/api/orders?view=customer', uid=1)[1]['orders']
+        tracked = next(order for order in orders if order['id'] == oid)
+        self.assertEqual((tracked['courier_latitude'], tracked['courier_longitude']), (42.46, 59.61))
+        self.assertEqual(tracked['courier_updated_at'], point_time)
+        self.assertEqual(self.call('/api/orders?view=customer', uid=5)[1]['orders'], [])
+
     def test_auth_rejects_forgery_expiry_and_demo_role_in_production(self):
         for auth in ('',self.signed().replace('Test','Hacked'),self.signed(age=3602),self.signed(age=-60)):
             self.assertEqual(self.call('/api/me',auth=auth)[0],401)
@@ -74,11 +162,11 @@ class MiniAppTests(unittest.TestCase):
     def test_full_delivery_flow_and_ownership(self):
         oid=self.create()
         endpoint=f'/api/orders/{oid}'
-        self.assertEqual(self.call('/api/orders?view=courier',uid=4)[1]['orders'],[])
+        self.assertEqual(len(self.call('/api/orders?view=courier',uid=4)[1]['orders']),1)
         self.assertEqual(self.call('/api/orders?view=admin')[0],403)
         self.assertEqual(self.call(endpoint+'/accept',{})[0],403)
-        self.assertEqual(self.call(endpoint+'/accept',{},uid=2)[0],200)
-        self.assertEqual(self.call(endpoint+'/assign',{'courier_id':3},uid=2)[0],200)
+        self.assertEqual(self.call(endpoint+'/accept',{},uid=2)[0],403)
+        self.assertEqual(self.call(endpoint+'/accept',{},uid=3)[0],200)
         self.assertEqual(self.call(endpoint+'/depart',{},uid=4)[0],403)
         self.assertEqual(self.call(endpoint+'/deliver',{},uid=3)[0],409)
         for action in ('depart','arrive','deliver','payment'):
@@ -95,6 +183,16 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(self.call('/api/orders',self.order,uid=uid)[0],403)
             self.assertEqual(self.call('/api/orders?view=customer',uid=uid)[0],403)
         self.assertEqual(self.call('/api/orders?view=courier',uid=1)[0],403)
+
+    def test_concurrent_courier_claim_has_one_winner_and_notifications(self):
+        oid=self.create()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda uid:self.call(f'/api/orders/{oid}/accept',{},uid=uid),(3,4)))
+        self.assertEqual(sorted(code for code,_ in results),[200,409])
+        s=self.app.connection()
+        self.addCleanup(s.close)
+        self.assertEqual(s.db.execute('SELECT COUNT(*) FROM deliveries WHERE order_id=?',(oid,)).fetchone()[0],1)
+        self.assertEqual(s.db.execute("SELECT COUNT(*) FROM courier_bulletins WHERE kind='claimed' AND order_id=?",(oid,)).fetchone()[0],3)
 
     def test_bad_checkout_does_not_create_orders(self):
         for override in ({'liters':-19},{'quantity':True},{'quantity':11},{'phone':'123'},

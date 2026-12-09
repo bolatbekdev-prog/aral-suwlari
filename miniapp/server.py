@@ -16,6 +16,8 @@ from socketserver import ThreadingMixIn
 
 from config import Settings, load_settings
 from database import Store
+from bot_language import russian
+from payments import BOTTLE_PRICES, CARD_NUMBER, CARD_OWNER, MIN_LITERS, WATER_RATE, order_price
 from routing import WINDOWS, WATER_OPTIONS
 
 ROOT = Path(__file__).resolve().parent
@@ -54,19 +56,26 @@ def checkout(data):
     if re.fullmatch(r'998[0-9]{9}', phone): phone = '+' + phone
     if not re.fullmatch(r'\+998[0-9]{9}', phone): raise APIError(400, 'Телефон: +998 XX XXX XX XX.')
     liters, quantity = data.get('liters'), data.get('quantity')
-    if type(liters) is not int or liters not in (10,19,20) or type(quantity) is not int or not 1 <= quantity <= 10:
+    if type(liters) is not int or type(quantity) is not int or not 1 <= quantity <= 10 or not MIN_LITERS <= liters * quantity <= 999999:
         raise APIError(400, 'Суў көлемин ҳәм санын тексериңиз.')
     option, slot, payment = data.get('bottle',0), data.get('slot','now'), data.get('payment','cash')
     if type(option) is not int or option not in range(3) or not isinstance(slot,str) or slot not in WINDOWS or payment not in ('cash','card'):
         raise APIError(400, 'Жеткизиў ямаса төлем усылын тексериңиз.')
-    address = text(data,'address',5,500)
+    try:
+        count, _, _ = order_price(liters*quantity,option,data.get('bottle_count'))
+    except ValueError:
+        raise APIError(400,'Суў көлемин ҳәм санын тексериңиз.')
     lat, lon = data.get('latitude'), data.get('longitude')
     if lat is not None or lon is not None:
         if any(type(x) not in (int,float) or not math.isfinite(x) for x in (lat,lon)) or not -90<=lat<=90 or not -180<=lon<=180:
             raise APIError(400, 'Локация жарамсыз.')
+    if lat is not None and data.get('address') in (None,''):
+        address = f"{lat:.6f}, {lon:.6f}"
+    else:
+        address = text(data,'address',1 if lat is not None else 5,500)
     key = text(data,'request_id',16,80)
     if not re.fullmatch(r'[A-Za-z0-9-]+',key): raise APIError(400,'Буйыртпа кілти жарамсыз.')
-    return dict(name=name,phone=phone,liters=liters,quantity=quantity,bottle=option,slot=slot,payment=payment,address=address,latitude=lat,longitude=lon,request_id=key)
+    return dict(bottle_count=count,name=name,phone=phone,liters=liters,quantity=quantity,bottle=option,slot=slot,payment=payment,address=address,latitude=lat,longitude=lon,request_id=key)
 
 class MiniApp:
     def __init__(self, settings, demo=False):
@@ -92,11 +101,24 @@ class MiniApp:
 
     def __call__(self, env, start):
         headers = [('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer'),
-            ('Cache-Control','no-store'),('Content-Security-Policy',"default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")]
+            ('Cache-Control','no-store'),('Content-Security-Policy',"default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")]
         status = 200
         try:
             path, method = env.get('PATH_INFO','/'), env.get('REQUEST_METHOD','GET')
-            if path == '/healthz': result = {'ok':True}
+            if path == '/healthz':
+                try:
+                    db = sqlite3.connect(self.settings.database_path.as_uri() + '?mode=ro', uri=True, timeout=1)
+                    try:
+                        healthy = db.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+                        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                        healthy = healthy and {'users', 'orders', 'outbox'}.issubset(tables)
+                    finally:
+                        db.close()
+                except sqlite3.Error:
+                    healthy = False
+                if not healthy:
+                    raise APIError(503, 'Сервис бәнт. Қайта урынып көриңиз.')
+                result = {'ok':True,'database':'ok'}
             elif path.startswith('/api/'):
                 if method not in ('GET','POST'): raise APIError(400,'Усыл қоллап-қуўатланбайды.')
                 if self.demo:
@@ -125,7 +147,7 @@ class MiniApp:
                          '/assets/winter-village.webp':'assets/winter-village.webp'}
                 if path in files: file = ROOT / 'static' / files[path]
                 elif path in ('/assets/with-handle.png','/assets/without-handle.png'):
-                    file = ROOT.parent / 'assets' / 'bottles' / path.rsplit('/',1)[-1]
+                    file = ROOT / 'static' / 'assets' / path.rsplit('/',1)[-1]
                 elif path == '/config.json':
                     season = os.environ.get('MINI_APP_SEASON', 'winter-2026')
                     start('200 OK',headers+[('Content-Type','application/json')]); return [json.dumps({'demo':self.demo,'seasonalTheme':season if season=='winter-2026' else 'none'}).encode()]
@@ -138,38 +160,70 @@ class MiniApp:
             import logging
             logging.exception('Mini App request failed')
             status,result = 500,{'error':'Сервер қатеси. Қайта урынып көриңиз.'}
+        if status>=400 and env.get('HTTP_ACCEPT_LANGUAGE','').startswith('ru'):
+            result['error']=russian(result['error'])
         start(f'{status} {STATUS.get(status,"OK")}',headers+[('Content-Type','application/json; charset=utf-8')])
         return [json.dumps(result,ensure_ascii=False).encode()]
 
     def api(self,s,user,method,path,query,data):
         uid = user['id']
         roles = [role for role in ('admin','courier') if s.has_role(uid,role)] or ['customer']
+        if path == '/api/location' and method == 'POST':
+            from miniapp.geocoding import reverse
+            lat,lon=data.get('latitude'),data.get('longitude')
+            if any(type(v) not in (int,float) or not math.isfinite(v) for v in (lat,lon)) or not -90<=lat<=90 or not -180<=lon<=180:
+                raise APIError(400,'Локация жарамсыз.')
+            return reverse(lat,lon)
         if path == '/api/me' and method == 'GET':
             profile = s.user(uid)
-            return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles,
-                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'demo':self.demo}
+            return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles, 'language':profile['language'] if profile else None,
+                'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'demo':self.demo,
+                'pricing':{'minimum':MIN_LITERS,'rate':WATER_RATE,'bottles':BOTTLE_PRICES},
+                'card':{'number':CARD_NUMBER,'owner':CARD_OWNER},'purchased':s.bottle_progress(uid)}
         if path == '/api/orders' and method == 'GET':
             view = query.get('view','customer')
             if view not in roles: raise APIError(403,'Рухсат жоқ.')
-            where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('d.courier_id=?',(uid,)) if view=='courier' else ('1=1',())
+            where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('(d.courier_id=? OR (d.order_id IS NULL AND (n.courier=? OR (n.courier IS NULL AND c.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers f WHERE f.order_id=o.id AND f.uid!=?)))))',(uid,uid,uid)) if view=='courier' else ('1=1',())
             rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
-                h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity FROM orders o
+                d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
+                h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity,
+                n.courier AS nominee,c.reason,p.bottle_count,p.water_cost,p.bottle_cost,CASE WHEN c.order_id IS NOT NULL THEN 0 WHEN h.done IS NOT NULL THEN COALESCE(a.quantity,0)
+                WHEN p.bottle_count>0 THEN (p.bottle_count+(COALESCE((
+                    SELECT SUM(pp.bottle_count) FROM orders prev JOIN handoffs hh ON hh.order_id=prev.id
+                    JOIN order_prices pp ON pp.order_id=prev.id WHERE prev.user_id=o.user_id),0)%5))/5
+                ELSE 0 END AS pumps FROM orders o
+                LEFT JOIN order_nominees n ON n.order_id=o.id LEFT JOIN order_cancellations c ON c.order_id=o.id
+                LEFT JOIN order_prices p ON p.order_id=o.id LEFT JOIN pump_awards a ON a.order_id=o.id
                 LEFT JOIN deliveries d ON o.id=d.order_id LEFT JOIN handoffs h ON o.id=h.order_id
                 LEFT JOIN users u ON u.user_id=d.courier_id LEFT JOIN miniapp_items i ON i.order_id=o.id
                 WHERE {where} ORDER BY o.id DESC LIMIT 100''',params).fetchall()
-            return {'orders':[self.public_order(row) for row in rows]}
+            orders=[self.public_order(row) for row in rows]
+            if view=='courier':
+                for order in orders:
+                    if order['courier_id'] is None and order['nominee']!=uid:
+                        order.update(full_name='',phone='',delivery_address='',latitude=None,longitude=None)
+            return {'orders':orders,'purchased':s.bottle_progress(uid) if view=='customer' else None}
         if path == '/api/couriers' and method=='GET':
             if 'admin' not in roles: raise APIError(403,'Рухсат жоқ.')
-            return {'couriers':[dict(r) for r in s.db.execute("SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name FROM staff_roles r LEFT JOIN users u ON u.user_id=r.user_id WHERE role='courier'")]}
+            rows=s.db.execute("""WITH points AS (
+                SELECT uid,lat,lon,observed FROM loads WHERE expiry>? AND observed>=?
+                UNION ALL SELECT courier_id,latitude,longitude,updated_at FROM deliveries
+                WHERE tracking_stopped=0 AND live_until>? AND updated_at>=? AND state!='arrived'
+            ), latest AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY uid ORDER BY observed DESC) AS pos FROM points)
+            SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name,l.lat,l.lon,l.observed
+            FROM staff_roles r LEFT JOIN users u ON u.user_id=r.user_id
+            LEFT JOIN latest l ON l.uid=r.user_id AND l.pos=1 WHERE r.role='courier' ORDER BY name""",
+            (time.time(),time.time()-120,time.time(),time.time()-120))
+            return {'couriers':[dict(row) for row in rows]}
         if path == '/api/orders' and method=='POST':
-            if 'customer' not in roles: raise APIError(403, 'Хызметкерлерге мийдар сыпатында буйыртпа бериўге рухсат жоқ.')
+            if 'customer' not in roles: raise APIError(403, 'Хызметкерлерге қарыйдар сыпатында буйыртпа бериўге рухсат жоқ.')
             clean = checkout(data)
             digest = hashlib.sha256(json.dumps(clean,sort_keys=True).encode()).hexdigest()
             with s.db:
                 s.db.execute('BEGIN IMMEDIATE')
                 old=s.db.execute('SELECT * FROM miniapp_requests WHERE user_id=? AND request_id=?',(uid,clean['request_id'])).fetchone()
                 if old:
-                    if old['digest'] != digest: raise APIError(409,'Буйыртпа кілти басқа мағлыўмат пенен қолланылған.')
+                    if old['digest'] != digest and not ('bottle_count' not in data and old['digest']==hashlib.sha256(json.dumps({k:v for k,v in clean.items() if k!='bottle_count'},sort_keys=True).encode()).hexdigest()): raise APIError(409,'Буйыртпа кілти басқа мағлыўмат пенен қолланылған.')
                     return {'id':old['order_id'],'duplicate':True}
                 now=time.time()
                 source=-int(hashlib.sha256((str(uid)+clean['request_id']).encode()).hexdigest()[:15],16)-1
@@ -179,43 +233,57 @@ class MiniApp:
                     clean['latitude'],clean['longitude'],clean['address'],now,source,WATER_OPTIONS[clean['bottle']],
                     str(clean['liters']*clean['quantity']),clean['slot'],clean['payment']))
                 oid=cursor.lastrowid
+                s.save_price(oid,clean["liters"]*clean["quantity"],clean["bottle"],clean["bottle_count"])
                 s._upsert_user(user_id=uid,chat_id=uid,full_name=clean['name'],username=user.get('username'),phone=clean['phone'],now=now)
                 s.db.execute('INSERT INTO miniapp_requests VALUES(?,?,?,?)',(uid,clean['request_id'],digest,oid))
                 s.db.execute('INSERT INTO miniapp_items VALUES(?,?,?)',(oid,clean['liters'],clean['quantity']))
                 s.db.executemany('INSERT INTO outbox(order_id,kind) VALUES(?,?)',[(oid,'admin_order'),(oid,'customer_receipt')])
                 s.db.execute("INSERT OR IGNORE INTO staff_notices(order_id,user_id) SELECT ?,user_id FROM staff_roles WHERE role='admin'",(oid,))
             return {'id':oid}
-        match=re.fullmatch(r'/api/orders/([1-9][0-9]{0,11})/(accept|assign|depart|arrive|deliver|payment)',path)
+        match=re.fullmatch(r'/api/orders/([1-9][0-9]{0,11})/(accept|assign|depart|arrive|deliver|payment|cancel)',path)
         if method=='POST' and match:
             oid,action=int(match[1]),match[2]
             order=s.order(oid); trip=s.delivery(oid)
             if not order: raise APIError(404,'Буйыртпа табылмады.')
             admin='admin' in roles
             courier='courier' in roles and trip and trip['courier_id']==uid
-            if action in ('accept','assign') and not admin: raise APIError(403,'Тек админ ушын.')
+            if action=='accept' and 'courier' not in roles: raise APIError(403,'Буйыртпаны жеткериўши қабыл етеди.')
+            if s.cancelled(oid): raise APIError(409,'Буйыртпа бийкар етилген.')
+            if action=='assign' and not admin: raise APIError(403,'Тек админ ушын.')
+            if action=='cancel':
+                reason=text(data,'reason',1,500)
+                if not s.cancel_order(oid,uid,admin,reason):
+                    raise APIError(409 if admin or courier else 403,'Буйыртпаны бийкар етиў мүмкин емес.')
+                return {'ok':True}
             if action in ('depart','arrive','deliver') and not courier: raise APIError(403,'Бул жеткериў сизге тийисли емес.')
             if action=='payment' and not (admin or courier): raise APIError(403,'Рухсат жоқ.')
-            if action=='accept': ok=s.accept(oid,uid)
+            if action=='accept': ok=s.claim_order(oid,uid)
             elif action=='assign':
                 cid=data.get('courier_id')
                 if type(cid) is not int or not s.has_role(cid,'courier'): raise APIError(400,'Курьерди таңлаңыз.')
-                ok=s.assign_delivery(oid,cid)
+                with s.db:
+                    s.db.execute("BEGIN IMMEDIATE")
+                    ok=not s.delivery(oid) and not s.cancelled(oid) and s.has_role(cid,'courier')
+                    if ok:
+                        s.db.execute("INSERT OR REPLACE INTO order_nominees VALUES(?,?)",(oid,cid))
+                        s.db.execute("DELETE FROM courier_offers WHERE order_id=? AND uid!=?",(oid,cid))
+                        s.db.execute("INSERT OR REPLACE INTO courier_bulletins(order_id,recipient_id,kind) VALUES(?,?,'new')",(oid,cid))
             elif action=='depart':
-                with s.db: ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned'",(oid,uid)).rowcount>0
+                with s.db: ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned' AND order_id NOT IN (SELECT order_id FROM order_cancellations)",(oid,uid)).rowcount>0
             elif action=='arrive': ok=s.mark_arrived(oid,uid)
             elif action=='deliver':
                 if trip['state']!='arrived': raise APIError(409,'Алды менен жетип барғаныңызды белгилең.')
                 with s.db: ok=s.db.execute('INSERT OR IGNORE INTO handoffs VALUES(?,?)',(oid,time.time())).rowcount>0
             else:
-                with s.db: ok=s.db.execute("UPDATE orders SET payment_verified_by=? WHERE id=? AND payment_method='card' AND payment_verified_by IS NULL",(uid,oid)).rowcount>0
+                with s.db: ok=s.db.execute("UPDATE orders SET payment_verified_by=? WHERE id=? AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL",(uid,oid)).rowcount>0
             if not ok: raise APIError(409,'Буйыртпа жағдайы өзгерген. Дизимди жаңалаңыз.')
             return {'ok':True}
         raise APIError(404,'Табылмады.')
 
     @staticmethod
     def public_order(row):
-        state='delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
-        return {key:row[key] for key in ('id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name')} | {'state':state}
+        state='cancelled' if row['reason'] else 'delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
+        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
 
 class ThreadServer(ThreadingMixIn, WSGIServer): daemon_threads=True
 class QuietHandler(WSGIRequestHandler):
@@ -234,7 +302,7 @@ def demo_settings():
         s.track_user(user_id=uid,chat_id=uid,full_name=name,username=None)
     s.add_role(1003,'courier')
     for i in range(3):
-        result=app.api(s,{'id':1001},'POST','/api/orders',{},dict(name='Әзиз',phone='+998901234567',liters=19,quantity=i+1,bottle=0,slot='now',payment='cash',address='Нөкис, Бердақ көшеси, 12-үй',request_id=f'demo-order-seed-{i}'))
+        result=app.api(s,{'id':1001},'POST','/api/orders',{},dict(name='Әзиз',phone='+998901234567',liters=20,quantity=i+1,bottle=0,slot='now',payment='cash',address='Нөкис, Бердақ көшеси, 12-үй',request_id=f'demo-order-seed-{i}'))
         if i>0: s.accept(result['id'],1002)
         if i==2: s.assign_delivery(result['id'],1003)
     s.close()

@@ -186,7 +186,7 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.message(user_id, text="/start" if user_id != ADMIN else "/order")
         await self.message(user_id, location={"latitude": 42.4601, "longitude": 59.6176})
         await self.message(user_id, text="+998 90 123 45 67", message_id=phone_message_id)
-        await self.message(user_id, text="19 litr")
+        await self.message(user_id, text="20 litr")
         await self.message(user_id, text="💧 Óz ıdısıma quyıp beriń")
         return self.store.latest(user_id)
 
@@ -214,6 +214,34 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.callback(latest,user_id=700,chat_id=700)
         self.assertEqual(self.store.delivery(order["id"])["courier_id"],700)
 
+    async def test_language_selection_opens_app_and_survives_restart(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"MINI_APP_URL":"https://example.org/app"}):
+            await self.restart()
+            await self.message(text="/start")
+            choices=self.sent_to(CUSTOMER)[-1]["reply_markup"]["inline_keyboard"][0]
+            self.assertEqual([c["text"] for c in choices],["Қарақалпақша","Русский"])
+            await self.callback("lang:ru",CUSTOMER,CUSTOMER)
+            _,edited=next(c for c in reversed(self.transport.calls) if c[0]=="editMessageText")
+            self.assertEqual(edited["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"],"https://example.org/app?lang=ru")
+            await self.message(text="/buyurtma")
+            launch=self.sent_to(CUSTOMER)[-1]
+            self.assertEqual(launch["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"],"https://example.org/app?lang=ru")
+            await self.restart()
+            await self.message(text="/start")
+            self.assertIn("Откройте",self.sent_to(CUSTOMER)[-1]["text"])
+            await self.message(text="/til")
+            await self.callback("lang:kaa",CUSTOMER,CUSTOMER)
+            self.assertEqual(self.store.user(CUSTOMER)["language"],"kaa")
+            for language,description in (("ru","Язык"),("kaa","Тил")):
+                await self.callback("lang:"+language,CUSTOMER,CUSTOMER)
+                menu=next(p for method,p in reversed(self.transport.calls) if method=="setChatMenuButton")
+                self.assertTrue(menu["menu_button"]["web_app"]["url"].endswith("lang="+language))
+                scope=next(p for method,p in reversed(self.transport.calls) if method=="setMyCommands")
+                self.assertEqual(next(c["description"] for c in scope["commands"] if c["command"]=="til"),description)
+                await self.message(text="/til")
+                self.assertEqual(self.sent_to(CUSTOMER)[-1]["text"],"Выберите язык" if language=="ru" else "Тилди таңлаң")
+
     async def test_card_checkout_verification_and_report(self):
         from io import BytesIO
         from openpyxl import load_workbook
@@ -221,7 +249,7 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.message(text="/start")
         await self.message(location={"latitude":42,"longitude":59})
         await self.message(text="+998901234567")
-        await self.message(text="18.5")
+        await self.message(text="20.5")
         mid=self.store.draft(CUSTOMER)["phone_message_id"]
         await self.callback(f"method:{CUSTOMER}:{mid}:card", CUSTOMER,CUSTOMER)
         await self.callback(f"bottle:{CUSTOMER}:{mid}:1", CUSTOMER,CUSTOMER)
@@ -339,7 +367,7 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.message(contact={"phone_number": "998901234567", "first_name": "Other", "user_id": OTHER})
         self.assertEqual(self.store.pending_count(), 0)
         await self.message(contact={"phone_number": "998901234567", "first_name": "O", "user_id": CUSTOMER})
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         self.assertEqual(self.store.latest(CUSTOMER)["phone"], "+998901234567")
 
@@ -350,7 +378,7 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.latest(CUSTOMER))
         self.assertEqual(self.store.draft(CUSTOMER)["step"], "phone")
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         self.assertEqual(self.store.latest(CUSTOMER)["phone"], "+998901234567")
 
@@ -364,7 +392,7 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.message(location={"latitude": 42.46, "longitude": 59.61})
         await self.restart()
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         order_id = self.store.latest(CUSTOMER)["id"]
         await self.restart()

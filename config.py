@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from urllib.parse import urlsplit
+
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -34,3 +36,10 @@ def load_settings() -> Settings:
     if not path.is_absolute():
         path = BASE_DIR / path
     return Settings(token=token, admin_id=admin_id, database_path=path.resolve(), additional_admin_ids=ids[1:])
+
+def mini_app_url():
+    url = os.environ.get("MINI_APP_URL", "").strip()
+    parsed = urlsplit(url)
+    if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+        return url
+    return None

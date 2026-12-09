@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 from telegram.error import Forbidden, TelegramError
 
 from routing import LOCAL
+from bot_language import russian
 from payments import METHODS
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
@@ -30,20 +31,23 @@ def next_start(day, kind):
     return day + timedelta(days=7 if kind == 'hafta' else 1)
 
 
-def workbook(store, uid, start, end):
+def workbook(store, uid, start, end, language=None):
     book = Workbook()
     summary = book.active
     summary.title = 'Улыўма'
     detail = book.create_sheet('Буйыртпалар')
     summary.append(['Жеткериўши','Telegram ID','Тапсырылған буйыртпалар','Суў (литр)',
-                    'Нақ пул','Карта','Усылы көрсетилмеген','Карта төлеми тастыйықланған'])
-    headers = ['Буйыртпа','Ўақты','Жеткериўши','Telegram ID','Литр','Төлем усылы','Карта төлеми']
+                    'Нақ пул','Карта','Усылы көрсетилмеген','Карта төлеми тастыйықланған',
+                    'Жәми буйыртпа суммасы (сум)','Нақ пул суммасы (сум)','Тастыйықланған карта суммасы (сум)',
+                    'Карта төлеми күтилип атырған сумма (сум)'])
+    headers = ['Буйыртпа','Ўақты','Жеткериўши','Telegram ID','Литр','Төлем усылы','Карта төлеми','Сумма']
     detail.append(headers)
-    totals = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
+    totals = defaultdict(lambda: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     rows = store.db.execute("""SELECT d.order_id,d.courier_id,u.full_name,o.liters,h.done,d.assigned_at,
-            o.payment_method,o.payment_verified_by
-        FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN handoffs h ON h.order_id=d.order_id
+            o.payment_method,o.payment_verified_by,p.water_cost,p.bottle_cost
+        FROM deliveries d JOIN active_orders o ON o.id=d.order_id LEFT JOIN handoffs h ON h.order_id=d.order_id
         LEFT JOIN users u ON u.user_id=d.courier_id
+        LEFT JOIN order_prices p ON p.order_id=o.id
         WHERE (? IS NULL OR d.courier_id=?) AND ((h.done>=? AND h.done<?)
             OR (d.assigned_at<? AND (h.done IS NULL OR h.done>=?)))
         ORDER BY COALESCE(h.done,d.assigned_at),d.order_id""",
@@ -55,6 +59,7 @@ def workbook(store, uid, start, end):
         liters = float(row['liters']) if row['liters'] else None
         method = row['payment_method']
         verified = bool(row['payment_verified_by'])
+        amount = int(row['water_cost'] or 0) + int(row['bottle_cost'] or 0)
         completed = row['done'] is not None and row['done'] < end.timestamp()
         if completed:
             sheet = detail
@@ -62,6 +67,13 @@ def workbook(store, uid, start, end):
             for i,value in enumerate((1,liters or 0,method=='cash',method=='card',method not in METHODS,
                                       method=='card' and verified)):
                 total[i] += value
+            total[6] += amount
+            if method == 'cash':
+                total[7] += amount
+            elif method == 'card' and verified:
+                total[8] += amount
+            elif method == 'card':
+                total[9] += amount
         else:
             if waiting is None:
                 waiting = book.create_sheet('Тастыйықлаў күтилип атыр')
@@ -70,14 +82,14 @@ def workbook(store, uid, start, end):
         stamp = row['done'] if completed else row['assigned_at']
         sheet.append([row['order_id'],datetime.fromtimestamp(stamp,LOCAL).replace(tzinfo=None),name,courier,liters,
                       METHODS.get(method,'Көрсетилмеген'),
-                      ('Тастыйықланды' if verified else 'Күтилип атыр') if method=='card' else '—'])
+                      ('Тастыйықланды' if verified else 'Күтилип атыр') if method=='card' else '—', amount])
         sheet.cell(sheet.max_row,3).data_type = 's'
     for key,values in sorted(totals.items()):
         summary.append([*key,*values])
         summary.cell(summary.max_row,1).data_type = 's'
-    summary.append(['Жәми','',*[sum(v[i] for v in totals.values()) for i in range(6)]])
+    summary.append(['Жәми','',*[sum(v[i] for v in totals.values()) for i in range(10)]])
     for sheet in book:
-        widths = [28,19,27,18,16,16,25,32] if sheet == summary else [15,24,28,19,15,23,23]
+        widths = [28,19,27,18,16,16,25,32,25,22,28,31] if sheet == summary else [15,24,28,19,15,23,23,18]
         sheet.freeze_panes='A2'
         sheet.auto_filter.ref=sheet.dimensions
         for col,width in enumerate(widths,1):
@@ -85,6 +97,22 @@ def workbook(store, uid, start, end):
         for cell in sheet[1]:
             cell.font=Font(bold=True,color='FFFFFF')
             cell.fill=PatternFill('solid',fgColor='176879')
+        money_columns = (8,) if sheet is not summary else (9,10,11,12)
+        for column in money_columns:
+            for row in range(2,sheet.max_row+1):
+                sheet.cell(row,column).number_format='#,##0 "сум"'
+    if language=="ru":
+        for sheet in book:
+            sheet.title=russian(sheet.title)
+            for cell in sheet[1]:
+                cell.value=russian(cell.value)
+            for row in range(2,sheet.max_row+1):
+                if sheet is summary:
+                    if row==sheet.max_row: sheet.cell(row,1).value="Итого"
+                else:
+                    for col in (6,7):
+                        cell=sheet.cell(row,col)
+                        cell.value=russian(cell.value)
     result=BytesIO()
     book.save(result)
     result.seek(0)
@@ -98,11 +126,17 @@ class Reports:
             uid INTEGER PRIMARY KEY, retry_at REAL NOT NULL)""")
 
     async def send(self,bot,uid,admin,kind,start,end):
-        file=workbook(self.service.store,None if admin else uid,start,end)
+        profile=self.service.store.user(uid)
+        lang=profile["language"] if profile else None
+        file=workbook(self.service.store,None if admin else uid,start,end,lang)
         scope='Улыўма' if admin else 'Жеткериўши'
         dates=f"{start:%Y-%m-%d} — {end-timedelta(microseconds=1):%Y-%m-%d}"
-        await bot.send_document(uid,file,filename=f"{scope}-{PERIODS[kind]}-{start:%Y-%m-%d}.xlsx",
-                                write_timeout=30, caption=f"{scope} · {PERIODS[kind]} есабат · {dates}\nТапсырылғаны тастыйықланған суў буйыртпалары.")
+        period=russian(PERIODS[kind]) if lang=='ru' else PERIODS[kind]
+        caption=(f"{russian(scope)} · {period} есабат · {dates}\n"+
+                 russian("Тапсырылғаны тастыйықланған суў буйыртпалары.")) if lang=='ru' else \
+                f"{scope} · {PERIODS[kind]} есабат · {dates}\nТапсырылғаны тастыйықланған суў буйыртпалары."
+        await bot.send_document(uid,file,filename=f"{russian(scope) if lang=='ru' else scope}-{russian(PERIODS[kind]) if lang=='ru' else PERIODS[kind]}-{start:%Y-%m-%d}.xlsx",
+                                write_timeout=30, caption=caption)
 
     async def command(self,update,context):
         uid=update.effective_user.id

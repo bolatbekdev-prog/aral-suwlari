@@ -142,7 +142,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.message(text="901234567")
             self.assertEqual(self.store.pending_count(), count)
             await self.restart()
-            await self.message(text="19 litr")
+            await self.message(text="20 litr")
             await self.message(text=option)
             order = self.store.latest(CUSTOMER)
             self.assertEqual(order["water_option"], option)

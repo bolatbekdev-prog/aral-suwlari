@@ -37,7 +37,7 @@ class ChatAddressTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.store.draft(CUSTOMER)["step"], "location")
         await self.message(location={"latitude": 0, "longitude": 0})
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         order = self.store.latest(CUSTOMER)
         self.assertEqual((order["latitude"], order["longitude"]), (0, 0))

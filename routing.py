@@ -35,6 +35,7 @@ def in_window(slot, now):
 class RouteStore:
     def init_routes(self):
         self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS water_reservations(order_id INTEGER PRIMARY KEY, ml INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS loads(uid INTEGER PRIMARY KEY, available_ml INTEGER NOT NULL,
                 lat REAL, lon REAL, accuracy REAL, observed REAL, expiry REAL, source INTEGER, seq INTEGER);
             CREATE TABLE IF NOT EXISTS courier_offers(
@@ -51,15 +52,16 @@ class RouteStore:
             CREATE TABLE IF NOT EXISTS report_cursor(uid INTEGER, scope TEXT, period TEXT, start TEXT,
                 PRIMARY KEY(uid,scope,period));
             DROP INDEX IF EXISTS deliveries_active_courier;
-            CREATE TRIGGER IF NOT EXISTS single_stop_without_load BEFORE INSERT ON deliveries
+            DROP TRIGGER IF EXISTS single_stop_without_load;
+            CREATE TRIGGER single_stop_without_load BEFORE INSERT ON deliveries
             WHEN NOT EXISTS (SELECT 1 FROM loads WHERE uid=NEW.courier_id)
-                AND EXISTS (SELECT 1 FROM deliveries WHERE courier_id=NEW.courier_id AND state!='arrived')
+                AND EXISTS (SELECT 1 FROM deliveries WHERE courier_id=NEW.courier_id AND state!='arrived' AND order_id NOT IN (SELECT order_id FROM order_cancellations))
             BEGIN SELECT RAISE(ABORT,'Active single-order delivery'); END;
             CREATE INDEX IF NOT EXISTS courier_stops ON deliveries(courier_id,state);
         """)
 
     def route(self, uid):
-        rows = list(self.db.execute("""SELECT o.*,d.assigned_at FROM orders o JOIN deliveries d ON o.id=d.order_id
+        rows = list(self.db.execute("""SELECT o.*,d.assigned_at FROM active_orders o JOIN deliveries d ON o.id=d.order_id
             WHERE courier_id=? AND state!='arrived' ORDER BY o.id""", (uid,)))
         load = self.db.execute("SELECT * FROM loads WHERE uid=?", (uid,)).fetchone()
         point = (load['lat'], load['lon']) if load and load['lat'] is not None else None
@@ -90,7 +92,7 @@ class RouteStore:
                 WHERE expires<=?""",(now+180,now))
             self.db.execute("""DELETE FROM courier_offers WHERE expires<=? OR NOT EXISTS
                 (SELECT 1 FROM staff_roles WHERE user_id=uid AND role='courier')""",(now,))
-        orders = self.db.execute("""SELECT o.* FROM orders o LEFT JOIN deliveries d ON d.order_id=o.id
+        orders = self.db.execute("""SELECT o.* FROM active_orders o LEFT JOIN deliveries d ON d.order_id=o.id
             WHERE d.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers WHERE order_id=o.id) ORDER BY o.id""").fetchall()
         positions = self.db.execute("""SELECT l.* FROM loads l JOIN staff_roles r ON r.user_id=l.uid
             WHERE role='courier' AND observed>=? AND expiry>?""",(now-120,now)).fetchall()
@@ -110,7 +112,8 @@ class RouteStore:
                 continue
             ml = int(Decimal(o['liters'] or '0') * 1000)
             candidates = []
-            for uid in self.staff_ids('courier'):
+            nominee = self.db.execute('SELECT courier FROM order_nominees WHERE order_id=?',(o['id'],)).fetchone()
+            for uid in ([nominee[0]] if nominee else self.staff_ids('courier')):
                 if uid == o['user_id'] or not self.user(uid):
                     continue
                 if self.db.execute("""SELECT 1 FROM courier_offers WHERE uid=?

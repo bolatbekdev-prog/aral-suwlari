@@ -191,3 +191,8 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 .water-picker label.picker-field{display:grid;grid-template-columns:1fr minmax(75px,28%);align-items:center;gap:8px}
 .picker-field small{display:block;font-weight:400}
 .water-picker .picker-field input{margin:0;width:100%}
+.tracking-map{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:16px;background:#f8fbff}
+.tracking-map>strong{display:flex;align-items:center;gap:8px}
+.tracking-map .sub{margin:6px 0 10px}
+.tracking-map svg{display:block;max-height:220px;border-radius:12px;background:#eaf1f7}
+.tracking-map>small{display:block;margin-top:6px;color:var(--muted);font-size:11px}

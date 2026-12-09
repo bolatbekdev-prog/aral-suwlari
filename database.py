@@ -5,6 +5,8 @@ import re
 import time
 from pathlib import Path
 
+from payments import order_price
+from routing import WATER_OPTIONS, water_label
 from delivery_store import DeliveryStore
 
 
@@ -22,6 +24,7 @@ class Store(DeliveryStore):
                 resume_at REAL NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS reminder_queue (
                 chat_id INTEGER PRIMARY KEY, week INTEGER NOT NULL, attempted INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS user_languages (user_id INTEGER PRIMARY KEY, language TEXT NOT NULL CHECK(language IN ('ru','kaa')));
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
                 chat_id INTEGER NOT NULL,
@@ -115,6 +118,20 @@ class Store(DeliveryStore):
                     if name not in columns:
                         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self._init_deliveries()
+        self.db.executescript("""
+            CREATE TRIGGER IF NOT EXISTS block_closed_handoff BEFORE INSERT ON handoffs
+                WHEN EXISTS(SELECT 1 FROM order_cancellations WHERE order_id=NEW.order_id)
+                BEGIN SELECT RAISE(IGNORE); END;
+            CREATE TRIGGER IF NOT EXISTS award_pumps AFTER INSERT ON handoffs BEGIN
+                INSERT OR IGNORE INTO pump_awards
+                SELECT NEW.order_id, SUM(p.bottle_count)/5 -
+                    COALESCE((SELECT SUM(a.quantity) FROM pump_awards a JOIN orders past ON past.id=a.order_id
+                    WHERE past.user_id=current.user_id),0)
+                FROM orders current JOIN orders o ON o.user_id=current.user_id
+                JOIN handoffs h ON o.id=h.order_id JOIN order_prices p ON p.order_id=o.id
+                WHERE current.id=NEW.order_id GROUP BY current.user_id;
+            END;
+        """)
 
     def _upgrade_address_schema(self):
         """Keep legacy order IDs/children while allowing an address without GPS.
@@ -222,7 +239,7 @@ class Store(DeliveryStore):
                               username=username, now=time.time())
 
     def user(self, user_id: int):
-        return self.db.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
+        return self.db.execute("SELECT users.*, user_languages.language FROM users LEFT JOIN user_languages USING(user_id) WHERE users.user_id=?", (user_id,)).fetchone()
 
     def user_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
@@ -348,6 +365,8 @@ class Store(DeliveryStore):
             """, (user_id, chat_id, full_name, username, phone, draft["latitude"],
                   draft["longitude"], draft["delivery_address"], now, source_message_id, water_option, draft["liters"]))
             order_id = cursor.lastrowid
+            if draft["liters"] and water_label(water_option) in WATER_OPTIONS:
+                self.save_price(order_id,draft["liters"],WATER_OPTIONS.index(water_label(water_option)))
             self.db.execute("UPDATE orders SET slot=?,payment_method=? WHERE id=?", (draft["slot"],draft["payment_method"] or "cash",order_id))
             self.db.execute("""INSERT INTO staff_notices(order_id,user_id)
                 SELECT ?,user_id FROM staff_roles WHERE role='admin'""", (order_id,))
@@ -360,6 +379,41 @@ class Store(DeliveryStore):
             self.db.execute("DELETE FROM drafts WHERE user_id=?", (user_id,))
         return self.order(order_id)
 
+    def save_price(self, order_id, liters, bottle, count=None):
+        amounts = order_price(liters,bottle,count)
+        self.db.execute("INSERT INTO order_prices VALUES(?,?,?,?)",(order_id,*amounts))
+
+    def bottle_progress(self, uid):
+        return self.db.execute("""SELECT COALESCE(SUM(p.bottle_count),0) FROM order_prices p
+            JOIN orders o ON o.id=p.order_id JOIN handoffs h ON h.order_id=o.id
+            WHERE o.user_id=?""",(uid,)).fetchone()[0]
+
+    def cancelled(self, oid):
+        return self.db.execute("SELECT * FROM order_cancellations WHERE order_id=?",(oid,)).fetchone()
+
+    def cancel_order(self, oid, uid, admin, reason):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            trip = self.delivery(oid)
+            nominee = self.db.execute("SELECT courier FROM order_nominees WHERE order_id=?",(oid,)).fetchone()
+            if not admin and not (self.has_role(uid,"courier") and
+                    ((trip and trip["courier_id"]==uid) or (not trip and nominee and nominee[0]==uid))):
+                return False
+            if self.cancelled(oid) or self.db.execute("SELECT 1 FROM handoffs WHERE order_id=?",(oid,)).fetchone():
+                return False
+            self.db.execute("INSERT INTO order_cancellations(order_id,actor,reason,created) VALUES(?,?,?,?)",
+                            (oid,uid,reason,time.time()))
+            for table in ("courier_offers","staff_notices","delivery_chats","presence"):
+                self.db.execute(f"DELETE FROM {table} WHERE order_id=?",(oid,))
+            self.db.execute("UPDATE delivery_events SET status='sent' WHERE order_id=?",(oid,))
+            self.db.execute("UPDATE outbox SET status='sent' WHERE order_id=?",(oid,))
+            if trip:
+                self.db.execute("UPDATE deliveries SET tracking_stopped=1 WHERE order_id=?",(oid,))
+                reserved=self.db.execute("SELECT ml FROM water_reservations WHERE order_id=?",(oid,)).fetchone()
+                if reserved:
+                    self.db.execute("UPDATE loads SET available_ml=available_ml+? WHERE uid=?",(reserved[0],trip["courier_id"]))
+            return True
+
     def order(self, order_id: int):
         return self.db.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
 
@@ -370,12 +424,12 @@ class Store(DeliveryStore):
 
     def pending_orders(self):
         return self.db.execute(
-            "SELECT * FROM orders WHERE status='pending' ORDER BY id LIMIT 10"
+            "SELECT * FROM active_orders WHERE status='pending' ORDER BY id LIMIT 10"
         ).fetchall()
 
     def pending_count(self) -> int:
         return self.db.execute(
-            "SELECT COUNT(*) FROM orders WHERE status='pending'"
+            "SELECT COUNT(*) FROM active_orders WHERE status='pending'"
         ).fetchone()[0]
 
     def accept(self, order_id: int, admin_id: int) -> bool:

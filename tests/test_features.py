@@ -29,7 +29,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.message(uid, text="/buyurtma")
             await self.message(uid, text="42,59")
             await self.message(uid, text="901234567")
-            await self.message(uid, text="19 litr")
+            await self.message(uid, text="20 litr")
             album = [args for method, args in self.transport.calls if method == "sendMediaGroup"][-1]
             self.assertEqual(album["chat_id"], uid)
             self.assertEqual([p["caption"] for p in album["media"]], ["1 · Тутқалы баклашка", "2 · Тутқасыз баклашка"])
@@ -46,7 +46,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([p["media"] for p in album["media"]], ["bottle-0", "bottle-1"])
             keyboard = self.sent_to(uid)[-1]["reply_markup"]["inline_keyboard"]
             self.assertEqual([row[0]["text"] for row in keyboard[:2]],
-                             ["1-сүўрет · Тутқалы баклашка", "2-сүўрет · Тутқасыз баклашка"])
+                             ["1-сүўрет · Тутқалы баклашка · 68 000 сум", "2-сүўрет · Тутқасыз баклашка · 48 000 сум"])
             data = keyboard[1][0]["callback_data"]
             await self.callback(data, user_id=uid, chat_id=uid)
             await self.callback(data, user_id=uid, chat_id=uid)
@@ -76,11 +76,11 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
         for invalid in ("0", "-2", "suv", "999999999"):
             await self.message(text=invalid)
             self.assertIsNone(self.store.draft(CUSTOMER)["liters"])
-        await self.message(text="18,50 litr")
+        await self.message(text="20,50 litr")
         await self.restart()
         await self.message(text="🫙 Tutqalı baklashka menen")
-        self.assertEqual(self.store.latest(CUSTOMER)["liters"], "18.5")
-        self.assertIn("18.5 литр", self.sent_to(ADMIN)[-1]["text"])
+        self.assertEqual(self.store.latest(CUSTOMER)["liters"], "20.5")
+        self.assertIn("20.5 литр", self.sent_to(ADMIN)[-1]["text"])
 
     async def test_prompt_for_staff_id_retry_and_cancel(self):
         await self.message(ADMIN, text="/kuryer_qoshish")
@@ -123,10 +123,10 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Суўды қай жерге", self.sent_to(CUSTOMER)[-1]["text"])
         await self.message(location={"latitude":42.4,"longitude":59.6})
         await self.message(text="901234567")
-        await self.message(text="18,5 литр")
+        await self.message(text="20,5 литр")
         await self.message(text="🫙 Tutqasız baklashka menen")
         order = self.store.latest(CUSTOMER)
-        self.assertEqual(order["liters"], "18.5")
+        self.assertEqual(order["liters"], "20.5")
         self.assertIn("Тутқасыз баклашка", self.sent_to(CUSTOMER)[-1]["text"])
         with self.store.db:
             self.store.db.execute("UPDATE orders SET water_option=? WHERE id=?",
@@ -157,7 +157,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.message(text="42.4601, 59.6176")
         self.assertEqual(self.store.draft(CUSTOMER)["step"], "phone")
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         order = self.store.latest(CUSTOMER)
         self.assertAlmostEqual(order["latitude"], 42.4601)
@@ -197,7 +197,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draft["step"], "phone")
         self.assertAlmostEqual(draft["latitude"], 42.4601)
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         self.assertIsNotNone(self.store.latest(CUSTOMER))
 
@@ -212,7 +212,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Google Maps", self.sent_to(CUSTOMER)[-1]["text"])
         await self.message(text="42.46,59.61")
         await self.message(text="901234567")
-        await self.message(text="19 litr")
+        await self.message(text="20 litr")
         await self.message(text="💧 Óz ıdısıma quyıp beriń")
         self.assertIsNotNone(self.store.latest(CUSTOMER))
 
