@@ -68,6 +68,21 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(row['water_cost'] + row['bottle_cost'], expected)
         self.assertEqual(self.call('/api/orders', dict(request, bottle=2, bottle_count=3))[0], 400)
 
+    def test_independent_water_and_new_bottles(self):
+        for index, (liters, pair, total) in enumerate([
+            (60, [0, 0], 24000), (20, [1, 0], 68000),
+            (20, [0, 1], 48000), (20, [2, 1], 168000),
+        ]):
+            body = dict(self.order, liters=liters, quantity=1, new_bottles=pair,
+                        request_id=f'mixed-bottles-{index:04}')
+            code, result = self.call('/api/orders', body)
+            self.assertEqual(code, 200, result)
+            self.assertTrue(self.call('/api/orders', body)[1]['duplicate'])
+            row = next(o for o in self.call('/api/orders')[1]['orders'] if o['id']==result['id'])
+            self.assertEqual((row['handled_count'], row['bottle_count']), (pair[0], sum(pair)))
+            self.assertEqual(row['water_cost'] + row['bottle_cost'], total)
+        self.assertEqual(self.call('/api/orders', dict(body,new_bottles=[-1,2]))[0], 400)
+
     def test_prices_loyalty_and_reasoned_cancellation(self):
         def place(sequence,liters,bottle,count):
             request=dict(self.order,payment="cash",request_id=f'purchase-{sequence:012}',liters=liters,quantity=1,

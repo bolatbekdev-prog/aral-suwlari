@@ -66,6 +66,14 @@ def checkout(data):
     except ValueError:
         raise APIError(400,'Суў көлемин ҳәм санын тексериңиз.')
     extra = {}
+    if 'new_bottles' in data:
+        pair = data['new_bottles']
+        if (not isinstance(pair, list) or len(pair) != 2 or quantity != 1
+                or any(type(n) is not int or n < 0 for n in pair) or sum(pair) > 50000
+                or option or count or 'total_bottles' in data):
+            raise APIError(400,'Суў көлемин ҳәм санын тексериңиз.')
+        count = sum(pair)
+        extra.update(new_bottles=pair, total_bottles=max((liters+19)//20, count))
     if 'total_bottles' in data:
         total = data['total_bottles']
         if (type(total) is not int or not 1 <= total <= 50000 or count > total
@@ -98,6 +106,8 @@ class MiniApp:
             item_liters INTEGER NOT NULL, item_quantity INTEGER NOT NULL)''')
         if 'total_bottles' not in {r[1] for r in store.db.execute('PRAGMA table_info(miniapp_items)')}:
             store.db.execute('ALTER TABLE miniapp_items ADD COLUMN total_bottles INTEGER')
+        if 'handled_count' not in {r[1] for r in store.db.execute('PRAGMA table_info(miniapp_items)')}:
+            store.db.execute('ALTER TABLE miniapp_items ADD COLUMN handled_count INTEGER')
         store.db.commit()
         store.close()
 
@@ -195,7 +205,7 @@ class MiniApp:
             where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('(d.courier_id=? OR (d.order_id IS NULL AND (n.courier=? OR (n.courier IS NULL AND c.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers f WHERE f.order_id=o.id AND f.uid!=?)))))',(uid,uid,uid)) if view=='courier' else ('1=1',())
             rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
                 d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
-                h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity,i.total_bottles,
+                h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity,i.total_bottles,i.handled_count,
                 n.courier AS nominee,c.reason,p.bottle_count,p.water_cost,p.bottle_cost,CASE WHEN c.order_id IS NOT NULL THEN 0 WHEN h.done IS NOT NULL THEN COALESCE(a.quantity,0)
                 WHEN p.bottle_count>0 THEN (p.bottle_count+(COALESCE((
                     SELECT SUM(pp.bottle_count) FROM orders prev JOIN handoffs hh ON hh.order_id=prev.id
@@ -236,16 +246,25 @@ class MiniApp:
                     return {'id':old['order_id'],'duplicate':True}
                 now=time.time()
                 source=-int(hashlib.sha256((str(uid)+clean['request_id']).encode()).hexdigest()[:15],16)-1
+                pair = clean.get('new_bottles')
+                water_option = WATER_OPTIONS[clean['bottle']]
+                if pair and any(pair):
+                    water_option = ' · '.join(f'{WATER_OPTIONS[i]} × {n}' for i,n in enumerate(pair,1) if n)
                 cursor=s.db.execute('''INSERT INTO orders(user_id,chat_id,full_name,username,phone,latitude,longitude,
                     delivery_address,created_at,source_message_id,water_option,liters,slot,payment_method)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(uid,uid,clean['name'],user.get('username'),clean['phone'],
-                    clean['latitude'],clean['longitude'],clean['address'],now,source,WATER_OPTIONS[clean['bottle']],
+                    clean['latitude'],clean['longitude'],clean['address'],now,source,water_option,
                     str(clean['liters']*clean['quantity']),clean['slot'],clean['payment']))
                 oid=cursor.lastrowid
-                s.save_price(oid,clean["liters"]*clean["quantity"],clean["bottle"],clean["bottle_count"])
+                if pair is not None:
+                    _, water_cost, _ = order_price(clean['liters'], 0)
+                    bottle_cost = sum(n*price for n,price in zip(pair,BOTTLE_PRICES[1:]))
+                    s.db.execute('INSERT INTO order_prices VALUES(?,?,?,?)',(oid,sum(pair),water_cost,bottle_cost))
+                else:
+                    s.save_price(oid,clean["liters"]*clean["quantity"],clean["bottle"],clean["bottle_count"])
                 s._upsert_user(user_id=uid,chat_id=uid,full_name=clean['name'],username=user.get('username'),phone=clean['phone'],now=now)
                 s.db.execute('INSERT INTO miniapp_requests VALUES(?,?,?,?)',(uid,clean['request_id'],digest,oid))
-                s.db.execute('INSERT INTO miniapp_items(order_id,item_liters,item_quantity,total_bottles) VALUES(?,?,?,?)',(oid,clean['liters'],clean['quantity'],clean.get('total_bottles')))
+                s.db.execute('INSERT INTO miniapp_items(order_id,item_liters,item_quantity,total_bottles,handled_count) VALUES(?,?,?,?,?)',(oid,clean['liters'],clean['quantity'],clean.get('total_bottles'),pair[0] if pair is not None else None))
                 s.db.executemany('INSERT INTO outbox(order_id,kind) VALUES(?,?)',[(oid,'admin_order'),(oid,'customer_receipt')])
                 s.db.execute("INSERT OR IGNORE INTO staff_notices(order_id,user_id) SELECT ?,user_id FROM staff_roles WHERE role='admin'",(oid,))
             return {'id':oid}
@@ -292,7 +311,7 @@ class MiniApp:
     @staticmethod
     def public_order(row):
         state='cancelled' if row['reason'] else 'delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
-        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','total_bottles','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
+        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','total_bottles','handled_count','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
 
 class ThreadServer(ThreadingMixIn, WSGIServer): daemon_threads=True
 class QuietHandler(WSGIRequestHandler):
