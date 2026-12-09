@@ -396,7 +396,8 @@ class Store(DeliveryStore):
             self.db.execute("BEGIN IMMEDIATE")
             trip = self.delivery(oid)
             nominee = self.db.execute("SELECT courier FROM order_nominees WHERE order_id=?",(oid,)).fetchone()
-            if not admin and not (self.has_role(uid,"courier") and
+            owner = self.db.execute("SELECT 1 FROM orders WHERE id=? AND user_id=?", (oid,uid)).fetchone()
+            if not admin and not owner and not (self.has_role(uid,"courier") and
                     ((trip and trip["courier_id"]==uid) or (not trip and nominee and nominee[0]==uid))):
                 return False
             if self.cancelled(oid) or self.db.execute("SELECT 1 FROM handoffs WHERE order_id=?",(oid,)).fetchone():

@@ -1,6 +1,7 @@
 "use strict";
 const locale=new URLSearchParams(location.search).get('lang')==='ru'?'ru':'kaa-Cyrl';
 const russian={
+  "Жаңаланды.": "Данные обновлены.",
   "Баҳа есабы": "Из чего складывается цена",
   "Техникалық жәрдем": "Техподдержка",
   "Қабыл етилиўде": "Ожидает подтверждения",
