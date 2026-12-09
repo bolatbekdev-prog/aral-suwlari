@@ -191,3 +191,30 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 .water-picker label.picker-field{display:grid;grid-template-columns:1fr minmax(75px,28%);align-items:center;gap:8px}
 .picker-field small{display:block;font-weight:400}
 .water-picker .picker-field input{margin:0;width:100%}
+
+.has-basket-bar{padding-bottom:calc(var(--nav-height,76px) + 100px)!important}
+.basket-bar{position:fixed;z-index:8;bottom:var(--nav-height,76px);left:50%;transform:translateX(-50%);width:min(100%,1140px);display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 18px;background:var(--bg);border-top:1px solid var(--line)}
+[data-season="winter-2026"] .basket-bar{background:#09263d;color:white}
+.basket-bar strong,.water-picker .bottle-row small{display:block}
+.basket-bar .primary{min-height:44px}
+.bottle-row{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+.bottle-row img{width:40px;height:58px;object-fit:contain}
+.bottle-row small{margin-top:3px;font-size:13px}
+.stepper{display:flex;align-items:center;gap:4px}
+.stepper button{width:40px;min-height:44px;font-size:22px;background:transparent;color:inherit;border:1px solid currentColor;border-radius:10px}
+.stepper output{min-width:16px;text-align:center}
+.stepper button:disabled{opacity:.35}
+@media(max-width:345px){.bottle-row{grid-template-columns:32px 1fr;gap:6px}.bottle-row img{grid-row:span 2;width:32px}.stepper{grid-column:2}}
+
+@media(max-width:700px){
+ .basket-screen .topbar{display:none}
+ .basket-screen .demo{padding:4px 8px;margin:0 0 8px}
+ .basket-screen .page-back{min-height:44px;margin-bottom:8px}
+ .basket-screen .water-picker{padding:12px;gap:6px}
+}
+@media(max-width:345px){
+ .basket-screen .demo{display:none}
+ .basket-screen .water-picker{padding:10px}
+ .basket-screen .bottle-row{padding:4px 0;gap:4px}
+ .basket-screen .bottle-row small{line-height:1.2}
+}
