@@ -256,7 +256,7 @@ class MiniApp:
                     raise APIError(409 if admin or courier else 403,'Буйыртпаны бийкар етиў мүмкин емес.')
                 return {'ok':True}
             if action in ('depart','arrive','deliver') and not courier: raise APIError(403,'Бул жеткериў сизге тийисли емес.')
-            if action=='payment' and not (admin or courier): raise APIError(403,'Рухсат жоқ.')
+            if action=='payment': raise APIError(403,'Рухсат жоқ.')
             if action=='accept': ok=s.claim_order(oid,uid)
             elif action=='assign':
                 cid=data.get('courier_id')
@@ -272,10 +272,10 @@ class MiniApp:
                 with s.db: ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned' AND order_id NOT IN (SELECT order_id FROM order_cancellations)",(oid,uid)).rowcount>0
             elif action=='arrive': ok=s.mark_arrived(oid,uid)
             elif action=='deliver':
+                if order['payment_method']=='card' and not order['payment_verified_by']:
+                    raise APIError(409,'Төлемди админ тастыйықлаўы керек.')
                 if trip['state']!='arrived': raise APIError(409,'Алды менен жетип барғаныңызды белгилең.')
                 with s.db: ok=s.db.execute('INSERT OR IGNORE INTO handoffs VALUES(?,?)',(oid,time.time())).rowcount>0
-            else:
-                with s.db: ok=s.db.execute("UPDATE orders SET payment_verified_by=? WHERE id=? AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL",(uid,oid)).rowcount>0
             if not ok: raise APIError(409,'Буйыртпа жағдайы өзгерген. Дизимди жаңалаңыз.')
             return {'ok':True}
         raise APIError(404,'Табылмады.')

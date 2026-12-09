@@ -258,12 +258,16 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(CARD_DETAILS in m["text"] for m in self.sent_to(CUSTOMER)))
         await register(self)
         await confirm(self,order["id"])
-        verify=f"bank:{order['id']}"
+        await self.message(message_id=902,caption=f"#{order['id']}",photo=[{"file_id":"photo","file_unique_id":"unique","width":20,"height":20}])
+        receipt=next(p for m,p in reversed(self.transport.calls) if m=="copyMessage")
+        self.assertEqual(receipt["chat_id"],ADMIN)
+        verify=receipt["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
         await self.callback(verify,CUSTOMER,CUSTOMER)
         self.assertIsNone(self.store.order(order["id"])["payment_verified_by"])
         await self.callback(verify,OTHER,OTHER)
+        self.assertIsNone(self.store.order(order["id"])["payment_verified_by"])
         await self.callback(verify)
-        self.assertEqual(self.store.order(order["id"])["payment_verified_by"],OTHER)
+        self.assertEqual(self.store.order(order["id"])["payment_verified_by"],ADMIN)
         await self.message(ADMIN,text="/hisobot kun")
         book=load_workbook(BytesIO(self.transport.last_document))
         pending=book["Тастыйықлаў күтилип атыр"]

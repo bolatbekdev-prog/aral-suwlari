@@ -282,6 +282,9 @@ class DeliveryService:
             if not (_private(update) and trip and not self.store.cancelled(trip["order_id"]) and trip["courier_id"]==query.from_user.id and trip["state"]=="arrived"):
                 await query.answer("Бул буйыртпа сизге тийисли емес.",show_alert=True)
                 return True
+            if trip["payment_method"]=="card" and not trip["payment_verified_by"]:
+                await query.answer("Төлемди админ тастыйықлаўы керек.",show_alert=True)
+                return True
             with self.store.db:
                 self.store.db.execute("INSERT OR IGNORE INTO handoffs VALUES(?,?)",(trip["order_id"],time.time()))
             await query.answer("Тапсырылғаны сақланды.")

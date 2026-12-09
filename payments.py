@@ -37,11 +37,9 @@ def payment_text(order):
 def customer_payment(order):
     text = "Төлем: " + payment_text(order)
     if order["payment_method"] == "card" and not order["payment_verified_by"]:
-        text += f"\n💳 {CARD_DETAILS}\nУсы картаға өткериң."
+        text += f"\n💳 {CARD_DETAILS}\nЧекти усы чатқа #{order['id']} деп жазып жибериң."
     return text
 
 
 def verification_buttons(order, order_id):
-    if order["payment_method"] == "card" and not order["payment_verified_by"]:
-        return [[InlineKeyboardButton("💳 Ақша түскенин тастыйықлаў", callback_data=f"bank:{order_id}")]]
     return []

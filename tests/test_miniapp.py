@@ -54,7 +54,7 @@ class MiniAppTests(unittest.TestCase):
 
     def test_prices_loyalty_and_reasoned_cancellation(self):
         def place(sequence,liters,bottle,count):
-            request=dict(self.order,request_id=f'purchase-{sequence:012}',liters=liters,quantity=1,
+            request=dict(self.order,payment="cash",request_id=f'purchase-{sequence:012}',liters=liters,quantity=1,
                          bottle=bottle,bottle_count=count)
             code,data=self.call('/api/orders',request)
             self.assertEqual(code,200,data)
@@ -169,12 +169,18 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(self.call(endpoint+'/accept',{},uid=3)[0],200)
         self.assertEqual(self.call(endpoint+'/depart',{},uid=4)[0],403)
         self.assertEqual(self.call(endpoint+'/deliver',{},uid=3)[0],409)
-        for action in ('depart','arrive','deliver','payment'):
+        for action in ('depart','arrive'):
             self.assertEqual(self.call(endpoint+'/'+action,{},uid=3)[0],200,action)
+        self.assertEqual(self.call(endpoint+'/deliver',{},uid=3)[0],409)
+        self.assertEqual(self.call(endpoint+'/payment',{},uid=3)[0],403)
+        s=self.app.connection()
+        with s.db: s.db.execute("UPDATE orders SET payment_verified_by=2 WHERE id=?",(oid,))
+        s.close()
+        self.assertEqual(self.call(endpoint+'/deliver',{},uid=3)[0],200)
         record=self.call('/api/orders')[1]['orders'][0]
         self.assertEqual(record['state'],'delivered')
         self.assertEqual((record['item_liters'],record['item_quantity']),(19,2))
-        self.assertEqual(record['payment_verified_by'],3)
+        self.assertEqual(record['payment_verified_by'],2)
         self.assertEqual(self.call(endpoint+'/deliver',{},uid=3)[0],409)
 
     def test_staff_cannot_be_customers(self):

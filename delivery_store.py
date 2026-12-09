@@ -28,6 +28,7 @@ class DeliveryStore(RouteStore):
 
     def _init_deliveries(self):
         self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS payment_receipts (order_id INTEGER PRIMARY KEY REFERENCES orders(id), message_id INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS order_prices (
                 order_id INTEGER PRIMARY KEY REFERENCES orders(id), bottle_count INTEGER NOT NULL,
                 water_cost INTEGER NOT NULL, bottle_cost INTEGER NOT NULL);

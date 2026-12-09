@@ -433,7 +433,7 @@ class AralBot:
                             if order["payment_verified_by"]:
                                 text += "\nОплата картой подтверждена."
                             else:
-                                text += f"\nПеревод на карту: {CARD_DETAILS}. Реквизиты можно скопировать в приложении."
+                                text += f"\nПеревод на карту: {CARD_DETAILS}. Отправьте скриншот чека в этот чат с подписью #{order['id']}."
                         elif order["payment_method"] == "cash":
                             text += "\nОплата наличными."
                         if order["slot"] not in (None, "now"):
@@ -866,6 +866,46 @@ class AralBot:
         prompt = f"{draft['liters']} литр. Төлем усылын, соң ыдысты таңлаң." + "\n" + prompt + "\n🕒 Басқа ўақытта керек болса: /vaqt"
         await message.reply_text(prompt, reply_markup=water_keyboard(message.chat_id, draft["phone_message_id"], draft["payment_method"], draft["liters"]))
 
+    async def receipt(self, message, uid, bot):
+        is_image = message.photo or (message.document and (message.document.mime_type or "").startswith("image/"))
+        if not is_image:
+            return False
+        caption = (message.caption or "").strip()
+        number = re.fullmatch(r"#([1-9][0-9]{0,11})", caption)
+        if not number and self.store.chat_order(uid):
+            return False
+        orders = self.store.db.execute("""SELECT o.id,p.water_cost+p.bottle_cost AS total FROM active_orders o
+            LEFT JOIN order_prices p ON p.order_id=o.id WHERE o.user_id=? AND o.payment_method='card'
+            AND o.payment_verified_by IS NULL AND NOT EXISTS(SELECT 1 FROM handoffs h WHERE h.order_id=o.id)
+            AND (? IS NULL OR o.id=?) ORDER BY o.id DESC LIMIT 2""",
+            (uid, number and int(number[1]), number and int(number[1]))).fetchall()
+        ru = self.store.user(uid)["language"] == "ru"
+        if not orders and not number:
+            return False
+        if len(orders)!=1:
+            await message.reply_text("Отправьте чек с номером активного заказа в подписи, например #25." if ru else
+                                     "Чектиң астына белсенди буйыртпа нөмирин жазып жибериң, мысалы #25.")
+            return True
+        oid,total = orders[0]
+        with self.store.db:
+            self.store.db.execute("INSERT OR REPLACE INTO payment_receipts VALUES(?,?)",(oid,message.message_id))
+        sent = False
+        for admin in set(self.store.staff_ids("admin")) | {self.settings.admin_id}:
+            if not admin: continue
+            profile = self.store.user(admin)
+            label = "Подтвердить оплату" if profile and profile["language"]=="ru" else "Төлемди тастыйықлаў"
+            keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(label,callback_data=f"bank:{oid}:{message.message_id}")]])
+            try:
+                await bot.copy_message(admin,uid,message.message_id,caption=f"Click · #{oid}" + (f" · {total:,} сум" if total is not None else ""),reply_markup=keyboard)
+                sent = True
+            except TelegramError:
+                LOG.warning("Receipt delivery failed for order %s",oid)
+        if sent:
+            await message.reply_text("Чек отправлен администратору." if ru else "Чек админге жиберилди.")
+        else:
+            await message.reply_text("Не удалось передать чек. Отправьте его повторно." if ru else "Чек жиберилмеди. Қайта жибериң.")
+        return True
+
     async def receive(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         message, user = update.message, update.effective_user
         button = LEGACY_BUTTONS.get(message.text, source_button(message.text))
@@ -915,6 +955,8 @@ class AralBot:
                 if await self.delivery.receive(update, context):
                     return
             await self.staff_panel(update)
+            return
+        if await self.receipt(message,user.id,context.bot):
             return
         if draft and draft["delivery_address"] and draft["latitude"] is None:
             self.store.begin_draft(user.id)
@@ -1126,14 +1168,13 @@ class AralBot:
                     if (draft["payment_method"] or "cash") != match[3]:
                         await query.edit_message_reply_markup(reply_markup=water_keyboard(uid,int(match[2]),match[3],draft["liters"]))
                     return
-            bank = re.fullmatch(r"bank:([1-9][0-9]{0,11})",data)
+            bank = re.fullmatch(r"bank:([1-9][0-9]{0,11}):([1-9][0-9]{0,11})",data)
             if bank:
                 order_id = int(bank[1])
-                trip = self.store.delivery(order_id)
-                if self.is_admin(uid) or (self.store.has_role(uid,"courier") and trip and trip["courier_id"] == uid):
+                if self.is_admin(uid):
                     with self.store.db:
                         changed = self.store.db.execute("""UPDATE orders SET payment_verified_by=? WHERE id=?
-                            AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL""",(uid,order_id)).rowcount
+                            AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL AND EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=orders.id AND message_id=?)""",(uid,order_id,int(bank[2]))).rowcount
                     await query.answer("Төлем тастыйықланды." if changed else "Қайта тастыйықлаў талап етилмейди.",show_alert=True)
                     if changed:
                         await context.bot.send_message(self.store.order(order_id)["chat_id"],f"✅ #{order_id} · Карта төлеми тастыйықланды.")
