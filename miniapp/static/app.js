@@ -13,7 +13,7 @@ function bottle(){return `<img class="bottle" src="/assets/winter-bottle.webp" w
 const brand=`<div class="brand"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M20 2S3 23 3 31a17 17 0 0034 0C37 23 20 2 20 2Z" fill="#1263e9"/><path d="M9 30q11-10 22 0M10 36q10-8 20 0" fill="none" stroke="white" stroke-width="2.5"/></svg><div>ARAL SUWLARI<small>${tr("Суў жеткерип бериў хызмети")}</small></div></div>`;
 const stateNames={pending:tr("Қабыл етилиўде"),accepted:tr("Тастыйықланды"),assigned:tr("Курьер белгиленди"),en_route:tr("Жолда"),arrived:tr("Мәнзилге жетти"),cancelled:tr("Бийкар етилди"),delivered:tr("Тапсырылды")};
 const stateOrder=['pending','accepted','assigned','en_route','arrived','delivered'];
-let state={demo:false,role:'customer',roles:['customer'],user:{name:''},page:'home',orders:[],couriers:[],slots:{},bottles:[],size:20,newBottles:1,filter:'all',search:'',busy:false,error:'',detail:null,requestId:crypto.randomUUID(),form:{name:'',phone:'',address:'',bottle:0,slot:'now',payment:'cash',latitude:null,longitude:null}};
+let state={demo:false,role:'customer',roles:['customer'],user:{name:''},page:'home',orders:[],couriers:[],slots:{},bottles:[],size:20,totalBottles:1,newBottles:1,filter:'all',search:'',busy:false,error:'',detail:null,requestId:crypto.randomUUID(),form:{name:'',phone:'',address:'',bottle:0,slot:'now',payment:'cash',latitude:null,longitude:null}};
 function toast(message){$('#toast').textContent=tr(message);$('#toast').classList.add('visible');setTimeout(()=>$('#toast').classList.remove('visible'),4500)}
 async function api(path,body){const r=await fetch('/api'+path,{method:body?'POST':'GET',cache:'no-store',headers:{'Authorization':'tma '+(tg?.initData||''),'Content-Type':'application/json','Accept-Language':locale,...(state.demo?{'X-Demo-Role':state.role}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(tr(d.error)||tr("Байланыс қатеси."));return d}
 async function refresh(){const role=state.role;const d=await api('/orders?view='+role);const couriers=role==='admin'?(await api('/couriers')).couriers:[];if(state.role!==role)return;state.orders=d.orders;state.couriers=couriers;if(role==='customer')state.purchased=d.purchased}
@@ -31,10 +31,17 @@ function quote(){
     const water=state.size*state.pricing.rate, bottles=count*state.pricing.bottles[state.form.bottle];
     return {water,bottles,total:water+bottles,pumps:Math.floor(((state.purchased||0)%5+count)/5)};
 }
+function quantityControl(id,label,value,min,max){
+    return `<div class="picker-field quantity-field"><label for="${id}">${label}</label><div class="quantity-controls"><button type="button" class="secondary" data-step="-1" data-field="${id}" aria-label="${label} −">−</button><input type="number" inputmode="numeric" id="${id}" min="${min}" max="${max}" step="1" value="${value}"><button type="button" class="secondary" data-step="1" data-field="${id}" aria-label="${label} +">+</button></div></div>`;
+}
 function volumePicker(){
-    return `<div class="card form-stack water-picker"><label class="picker-field"><span>${tr("Суў көлеми")} · ${tr("литр")}<small>≥ 20 ${tr("литр")}</small></span><input type="number" id="water-liters" min="20" max="999999" step="1" value="${state.size}"></label>
-    <div class="product-grid">${state.bottles.map((v,i)=>`<button class="product ${state.form.bottle===i?'selected':''}" data-bottle="${i}" aria-pressed="${state.form.bottle===i}">${i?`<img class="bottle" src="/assets/${i===1?'with':'without'}-handle.png" alt="">`:icon('drop')}<strong>${esc(tr(v))}</strong><span class="choice-check" aria-hidden="true">${state.form.bottle===i?"✓":""}</span></button>`).join('')}</div>
-    ${state.form.bottle?`<label class="picker-field">${tr("Жаңа ыдыс саны")}<input type="number" id="new-bottles" min="1" max="50000" step="1" value="${state.newBottles}"></label>`:''}
+    return `<div class="card form-stack water-picker">
+    <div class="volume-count-row">
+    ${quantityControl('water-liters',tr("Суў көлеми")+' · '+tr("литр"),state.size,20,999999)}
+    ${quantityControl('total-bottles',tr("Баклашка саны"),state.totalBottles,1,50000)}
+    </div>
+    <div class="product-grid">${state.bottles.map((v,i)=>`<button class="product ${state.form.bottle===i?'selected':''}" data-bottle="${i}" aria-pressed="${state.form.bottle===i}">${i?`<img class="bottle" src="/assets/${i===1?'with':'without'}-handle.png" alt="">`:icon('drop')}<strong>${esc(i?tr("Жаңа ыдыс")+ " · "+tr(v):tr("Өз ыдысым / бос ыдысты алмастырыў"))}</strong><span class="choice-check" aria-hidden="true">${state.form.bottle===i?"✓":""}</span></button>`).join('')}</div>
+    ${state.form.bottle?quantityControl('new-bottles',tr("Жаңа ыдыс саны"),state.newBottles,1,state.totalBottles):''}
     <small>${tr("Ҳәр 5 жаңа ыдысқа 1 помпа саўға")}</small><div class="summary-line"><strong>${tr("Жәми")}</strong><strong id="price-preview" aria-live="polite">${money(quote().total)}</strong></div></div>`;
 }
 function cardDetails(){
@@ -48,7 +55,7 @@ async function copyCard(){
 }
 function summary(){
     const q=quote();
-    return `<div class="summary-line"><span>${state.size} ${tr("литр")} · ${tr("Жәми")}</span><strong>${money(q.total)}</strong></div>
+    return `<div class="summary-line"><span>${state.size} ${tr("литр")} · ${tr("Баклашка саны")}: ${state.totalBottles} · ${tr("Жәми")}</span><strong>${money(q.total)}</strong></div>
     ${state.form.bottle?`<details><summary>${tr("Баҳа есабы")}</summary><div class="summary-line"><span>${state.size} ${tr("литр")}</span><strong>${money(q.water)}</strong></div>
     <div class="summary-line"><span>${esc(tr(state.bottles[state.form.bottle]))} × ${state.newBottles}</span><strong>${money(q.bottles)}</strong></div></details>`:''}
     ${q.pumps?`<p>🎁 ${tr("Помпа")} × ${q.pumps}</p>`:''}
@@ -114,6 +121,7 @@ const o=state.orders.find(o=>o.id===state.detail);
 if(!o)return empty(tr("Буйыртпа табылмады"),tr("Дизимди жаңалап көриңиз."));
 const current=stateOrder.indexOf(o.state),times=[o.created_at,o.accepted_at,o.assigned_at,null,o.arrived_at,o.delivered_at];
 const lines=[[tr("Қарыйдар"),o.full_name],[tr("Телефон"),o.phone],[tr("Мәнзил"),o.delivery_address],[tr("Ўақыт"),tr(state.slots[o.slot]||o.slot||'Ҳәзир')],[tr("Курьер"),o.courier_name||tr("Ҳәзирше белгиленбеген")],[tr("Төлем"),o.payment_method==='card'?(o.payment_verified_by?tr("Карта · тастыйықланды"):tr("Карта · тастыйықлаў күтилип атыр")):tr("Нақ пул")]];
+if(o.total_bottles) lines.push([tr("Баклашка саны"),o.total_bottles],[tr("Жаңа ыдыс саны"),o.bottle_count]);
 return `${heading(tr("Буйыртпа #")+o.id,tr("Жеткизиў барысын усы жерден бақлаңыз."))}<div class="checkout-grid"><div class="card"><div class="order-head"><h3>${tr("Буйыртпа жағдайы")}</h3><span class="badge ${o.state}">${stateNames[o.state]}</span></div><div class="timeline">${o.reason?`<strong>${stateNames.cancelled}</strong>`:stateOrder.map((key,i)=>`<div class="timeline-item ${i<=current?'done':''} ${i===current?'current':''}" ${i===current?'aria-current="step"':''}><span class="point"></span><div><strong>${stateNames[key]}</strong><p>${times[i]?date(times[i]):i<=current?tr("Тастыйықланды"):tr("Күтилмекте")}</p></div></div>`).join('')}</div></div><div class="card"><div class="summary-product">${bottle()}<div><h3>${esc(o.liters)} ${tr("литр")}</h3><p class="sub">${esc(tr(o.water_option))}</p></div></div>${state.role==='customer'&&o.courier_id?customerTrackingMap(o):''}${lines.map(([k,v])=>`<div class="summary-line"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}${o.water_cost!==null?`<div class="summary-line"><span>${tr("Жәми сумма")}</span><strong>${money(o.water_cost+o.bottle_cost)}</strong></div>`:''}${o.pumps?`<p>🎁 ${tr("Помпа")} × ${o.pumps}</p>`:''}${o.reason?`<p>${tr("Бийкар етиў себеби")}: ${esc(o.reason)}</p>`:''}${state.role==='customer'&&o.payment_method==='card'&&o.state!=='cancelled'?cardDetails()+(o.payment_verified_by?'':`<p>${tr("Чекти ботқа жибериң. Сүўрет астына жазың")} <strong>#${o.id}</strong></p><button class="secondary" data-action="close">${tr("Артқа")}</button>`):''}${state.role==='admin'?dispatchMap(o):''}<div class="order-actions">${state.role==='customer'?`<button class="secondary" data-repeat="${o.id}">${icon('refresh')}${tr("Қайта буйыртыў")}</button>${actions(o)}`:`<a class="secondary" href="tel:${esc(o.phone)}">${icon('phone')}${tr("Қоңыраў")}</a>${actions(o)}`}</div></div></div>`
 }
 function profile(){return `${heading(tr("Мениң профилим"))}<div class="checkout-grid"><div class="card"><div class="summary-product"><span class="avatar">${esc(state.user.name.slice(0,1)||'A')}</span><div><h3>${esc(state.user.name)}</h3><p class="sub">Telegram ID: ${state.user.id}</p></div></div><div class="summary-line"><span>${tr("Телефон")}</span><strong>${esc(state.user.phone||tr("Буйыртпа бергенде толтырылады"))}</strong></div><div class="summary-line"><span>${tr("Роль")}</span><strong>${{customer:tr("Қарыйдар"),admin:tr("Админ"),courier:tr("Курьер")}[state.role]}</strong></div><div class="summary-line"><span>${tr("Тил")}</span><strong>${tr("Қарақалпақша")}</strong></div><p class="privacy">${tr("Мәнзил ҳәм телефон тек буйыртпаны орынлаў ушын админге ҳәм бириктирилген курьерге көрсетиледи")}.</p></div><div class="card"><span class="iconbox">${icon('headset')}</span><h2 class="section-heading">${tr("Жәрдем керек пе")}?</h2><p class="support-links">${tr("Техникалық жәрдем")} · <a href="https://t.me/bolatbekdev">@bolatbekdev</a><br>${tr("Телефон")} · <a href="tel:+998907068505">+998907068505</a></p><p class="sub">${tr("Ботқа қайтып")}, ${tr("операторға хабарыңызды жибериң")}. ${tr("Буйыртпа нөмирин көрсетсеңиз")}, ${tr("тезирек жәрдем бере аламыз")}.</p><button class="secondary wide" data-action="close">${locale==="ru"?"Вернуться в Telegram":"Telegram "+tr("ботына қайтыў")}</button><div class="separator"></div><h3>Арал суўлары</h3><p class="sub">${tr("Нөкис қаласында үй ҳәм офис ушын ишимлик суў жеткизиў")}.</p></div></div>`}
@@ -138,17 +146,35 @@ function cancellationReason(id){
     });
 }
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled)return;
+if(b.dataset.step){
+    const field=document.getElementById(b.dataset.field);
+    const step=field.id==='water-liters'?20:1;
+    field.value=Math.min(Number(field.max),Math.max(Number(field.min),Math.trunc(Number(field.value))+Number(b.dataset.step)*step));
+    field.dispatchEvent(new Event('input',{bubbles:true}));return;
+}
 if(b.dataset.page){navigate(b.dataset.page);return}
 if(b.dataset.bottle!==undefined){state.form.bottle=Number(b.dataset.bottle);state.requestId=crypto.randomUUID();render();return}
 if(b.dataset.filter){state.filter=b.dataset.filter;render();return}
 if(b.dataset.detail){state.detail=Number(b.dataset.detail);navigate('detail');return}
-if(b.dataset.repeat){const o=state.orders.find(x=>x.id===Number(b.dataset.repeat));const liters=Number(o.liters);state.size=Math.max(20,Math.ceil(liters));state.newBottles=1;state.form={...state.form,name:o.full_name,phone:o.phone,address:o.delivery_address,latitude:o.latitude,longitude:o.longitude,slot:Object.hasOwn(state.slots,o.slot)?o.slot:'now',payment:o.payment_method||'cash',bottle:0};state.requestId=crypto.randomUUID();navigate('checkout');return}
+if(b.dataset.repeat){const o=state.orders.find(x=>x.id===Number(b.dataset.repeat));const liters=Number(o.liters);state.size=Math.max(20,Math.ceil(liters));state.totalBottles=o.total_bottles||Math.ceil(state.size/20);state.newBottles=1;state.form={...state.form,name:o.full_name,phone:o.phone,address:o.delivery_address,latitude:o.latitude,longitude:o.longitude,slot:Object.hasOwn(state.slots,o.slot)?o.slot:'now',payment:o.payment_method||'cash',bottle:0};state.requestId=crypto.randomUUID();navigate('checkout');return}
 if(b.dataset.role){if(state.busy)return;state.role=b.dataset.role;state.orders=[];state.couriers=[];pagesVisited.length=0;state.page='home';await mutate(refresh);return}
 if(b.dataset.do){const action=b.dataset.do,oid=Number(b.dataset.order);let body={};if(action==='cancel'){const reason=await cancellationReason(oid);if(!reason?.trim())return;body.reason=reason.trim()}if(action==='assign'){body.courier_id=Number($('#courier-'+oid)?.value);if(!body.courier_id){toast(tr("Курьерди таңлаңыз."));return}}if(['deliver','payment'].includes(action)&&!confirm(action==='deliver'?tr("Суў қарыйдарға тапсырылды ма?"):tr("Картаға ақша түскенин тастыйықлайсыз ба?")))return;await mutate(async()=>{await api(`/orders/${oid}/${action}`,body);await refresh();toast(tr("Өзгерис сақланды."))});return}
-switch(b.dataset.action){case'reload':location.reload();break;case'back':back();break;case'copy-card':await copyCard();break;case'checkout':if(!Number.isInteger(state.size)||state.size<20||state.size>999999||(state.form.bottle&&(!Number.isInteger(state.newBottles)||state.newBottles<1||state.newBottles>50000))){toast(tr('Суў көлемин ҳәм санын тексериңиз.'));break}navigate('checkout');if(state.form.latitude===null)locate();break;case'refresh':await mutate(async()=>{await refresh();toast(tr('Жаңаланды.'))});break;case'close':if(tg?.initData)tg.close();else toast(tr("Telegram ишинде ботқа қайтыўға болады."));break;case'location':locate();break;case'submit-order':await mutate(async()=>{const result=await api('/orders',{...state.form,liters:state.size,quantity:1,bottle_count:state.form.bottle?state.newBottles:0,request_id:state.requestId});pagesVisited.length=0;pagesVisited.push({page:'orders',detail:null});state.detail=result.id;state.page='detail';await refresh();state.requestId=crypto.randomUUID();toast(tr("Буйыртпаңыз қабыл етилди!"));tg?.HapticFeedback?.notificationOccurred('success')});break}});
+switch(b.dataset.action){case'reload':location.reload();break;case'back':back();break;case'copy-card':await copyCard();break;case'checkout':if(!Number.isInteger(state.size)||state.size<20||state.size>999999||!Number.isInteger(state.totalBottles)||state.totalBottles<1||state.totalBottles>50000||(state.form.bottle&&(!Number.isInteger(state.newBottles)||state.newBottles<1||state.newBottles>state.totalBottles))){toast(tr('Суў көлемин ҳәм санын тексериңиз.'));break}navigate('checkout');if(state.form.latitude===null)locate();break;case'refresh':await mutate(async()=>{await refresh();toast(tr('Жаңаланды.'))});break;case'close':if(tg?.initData)tg.close();else toast(tr("Telegram ишинде ботқа қайтыўға болады."));break;case'location':locate();break;case'submit-order':await mutate(async()=>{const result=await api('/orders',{...state.form,liters:state.size,quantity:1,total_bottles:state.totalBottles,bottle_count:state.form.bottle?state.newBottles:0,request_id:state.requestId});state.form.bottle=0;state.newBottles=1;pagesVisited.length=0;pagesVisited.push({page:'orders',detail:null});state.detail=result.id;state.page='detail';await refresh();state.requestId=crypto.randomUUID();toast(tr("Буйыртпаңыз қабыл етилди!"));tg?.HapticFeedback?.notificationOccurred('success')});break}});
 document.addEventListener('input',e=>{
-if(['water-liters','new-bottles'].includes(e.target.id)){
-    if(e.target.id==='water-liters') state.size=Number(e.target.value); else state.newBottles=Number(e.target.value);
+if(['water-liters','total-bottles','new-bottles'].includes(e.target.id)){
+    const value=Number(e.target.value);
+    if(e.target.id==='water-liters'){
+        state.size=value;
+        if(e.target.value && e.target.validity.valid) $('#total-bottles').value=state.totalBottles=Math.ceil(value/20);
+    }else if(e.target.id==='total-bottles'){
+        state.totalBottles=value;
+        if(e.target.value && e.target.validity.valid) $('#water-liters').value=state.size=Math.min(999999,value*20);
+    }else state.newBottles=value;
+    const fresh=$('#new-bottles');
+    if(fresh && state.totalBottles>=1){
+        fresh.max=state.totalBottles;
+        if(e.target!==fresh && state.newBottles>state.totalBottles) fresh.value=state.newBottles=state.totalBottles;
+    }
     state.requestId=crypto.randomUUID();$('#price-preview').textContent=money(quote().total);return;
 }
 if(e.target.name&&Object.hasOwn(state.form,e.target.name)){if(e.target.name==='address'&&e.target.value.trim()){state.form.latitude=null;state.form.longitude=null;e.target.required=true;e.target.minLength=5}state.form[e.target.name]=e.target.name==='bottle'?Number(e.target.value):e.target.value;state.requestId=crypto.randomUUID()} });

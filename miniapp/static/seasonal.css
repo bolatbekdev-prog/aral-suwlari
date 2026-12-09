@@ -198,3 +198,14 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 .tracking-map>small{display:block;margin-top:6px;color:var(--muted);font-size:11px}
 
 .cancel-dialog{width:min(90vw,400px);border:1px solid #56829d;border-radius:16px;background:#102e44;color:white;padding:20px}.cancel-dialog::backdrop{background:#071825bc}.cancel-dialog textarea{display:block;width:100%;margin:12px 0;font:inherit}
+
+.water-picker .quantity-field{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.water-picker .quantity-controls{display:grid;grid-template-columns:36px minmax(3.5em,5em) 36px;align-items:center}
+.quantity-controls .secondary{padding:0;min-height:40px}
+.water-picker .quantity-controls input{text-align:center;padding-inline:2px}
+
+.volume-count-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.volume-count-row .quantity-field{display:grid;grid-template-rows:1fr auto;justify-content:stretch;align-items:end;min-width:0}
+.volume-count-row .quantity-controls{grid-template-columns:minmax(28px,36px) minmax(0,1fr) minmax(28px,36px)}
+.volume-count-row input{min-width:0;appearance:textfield}
+.volume-count-row input::-webkit-inner-spin-button{appearance:none}
