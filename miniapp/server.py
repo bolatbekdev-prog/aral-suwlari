@@ -204,7 +204,7 @@ class MiniApp:
             if view not in roles: raise APIError(403,'Рухсат жоқ.')
             where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('(d.courier_id=? OR (d.order_id IS NULL AND (n.courier=? OR (n.courier IS NULL AND c.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers f WHERE f.order_id=o.id AND f.uid!=?)))))',(uid,uid,uid)) if view=='courier' else ('1=1',())
             rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
-                d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
+                d.live_until,d.tracking_stopped,d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
                 h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity,i.total_bottles,i.handled_count,
                 n.courier AS nominee,c.reason,p.bottle_count,p.water_cost,p.bottle_cost,CASE WHEN c.order_id IS NOT NULL THEN 0 WHEN h.done IS NOT NULL THEN COALESCE(a.quantity,0)
                 WHEN p.bottle_count>0 THEN (p.bottle_count+(COALESCE((
@@ -297,7 +297,10 @@ class MiniApp:
                         s.db.execute("DELETE FROM courier_offers WHERE order_id=? AND uid!=?",(oid,cid))
                         s.db.execute("INSERT OR REPLACE INTO courier_bulletins(order_id,recipient_id,kind) VALUES(?,?,'new')",(oid,cid))
             elif action=='depart':
-                with s.db: ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned' AND order_id NOT IN (SELECT order_id FROM order_cancellations)",(oid,uid)).rowcount>0
+                with s.db:
+                    ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned' AND order_id NOT IN (SELECT order_id FROM order_cancellations)",(oid,uid)).rowcount>0
+                    if ok:
+                        s.db.execute("INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind) VALUES(?,?,'share_live')",(oid,uid))
             elif action=='arrive': ok=s.mark_arrived(oid,uid)
             elif action=='deliver':
                 if order['payment_method']=='card' and not order['payment_verified_by']:
@@ -311,7 +314,7 @@ class MiniApp:
     @staticmethod
     def public_order(row):
         state='cancelled' if row['reason'] else 'delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
-        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','total_bottles','handled_count','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
+        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','total_bottles','handled_count','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','live_until','tracking_stopped','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
 
 class ThreadServer(ThreadingMixIn, WSGIServer): daemon_threads=True
 class QuietHandler(WSGIRequestHandler):

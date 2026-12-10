@@ -72,7 +72,7 @@ if(state.role==='admin'){
  return assign+cancel;
 }
 
-if(state.role==='courier'){const next={pending:['accept',tr('Қабыл етиў')],accepted:['accept',tr('Қабыл етиў')],assigned:['depart',tr("Жолға шығыў")],en_route:['arrive',tr("Мәнзилге жеттим")],arrived:['deliver',tr("Суўды тапсырдым")]}[o.state];return `${next?`<button class="primary" data-order="${o.id}" data-do="${next[0]}" data-mutate>${next[1]}</button>`:''}${o.courier_id===state.user.id||o.nominee===state.user.id?cancel:''}${o.phone?`<a class="secondary" href="tel:${esc(o.phone)}">${icon("phone")}${tr("Қоңыраў")}</a>`:''}${o.latitude!=null||o.delivery_address?mapLink(o):''}`}
+if(state.role==='courier'){const next={pending:['accept',tr('Қабыл етиў')],accepted:['accept',tr('Қабыл етиў')],assigned:['depart',tr("Жолға шығыў")],en_route:['arrive',tr("Мәнзилге жеттим")],arrived:['deliver',tr("Суўды тапсырдым")]}[o.state];return `${next?`<button class="primary" data-order="${o.id}" data-do="${next[0]}" data-mutate>${next[1]}</button>`:''}${o.courier_id===state.user.id||o.nominee===state.user.id?cancel:''}${o.phone?`<a class="secondary" href="tel:${esc(o.phone)}">${icon("phone")}${tr("Қоңыраў")}</a>`:''}${o.latitude!=null||o.delivery_address?mapLink(o):''}${o.state==="en_route"&&!liveSharing(o)?livePrompt():''}`}
 return cancel}
 function paymentButton(o){return o.payment_method==='card'&&!o.payment_verified_by?`<button class="secondary" data-order="${o.id}" data-do="payment" data-mutate>${tr("Төлемди тастыйықлаў")}</button>`:''}
 function distanceKm(o,c){
@@ -103,15 +103,27 @@ function dispatchMap(o){
     if(o.latitude!=null)pins.unshift({lat:o.latitude,lon:o.longitude,label:'#'+o.id+' · '+o.liters+' '+tr('литр'),color:'#ba371c'});
     return mapSvg(pins);
 }
+function liveSharing(o){return !o.tracking_stopped && o.live_until>Date.now()/1000}
+function livePrompt(){
+    const label=locale==='ru'?'Поделиться геопозицией в Telegram':'Telegram-да жанлы локацияны бөлисиў';
+    const help=locale==='ru'?'В чате бота нажмите 📎 → Геопозиция → Транслировать геопозицию.':'Бот чатында 📎 → Локация → Жанлы локацияны бөлисиў түймесин басың.';
+    return `<div><p class="sub">${help}</p><button class="secondary" data-action="close">${icon('pin')}${label}</button></div>`;
+}
 function customerTrackingMap(o){
     const point=o.courier_latitude!=null&&o.courier_longitude!=null;
     if(!point)return `<section class="tracking-map"><strong>${icon('truck')}${tr("Курьер локациясы")}</strong><p class="sub">${tr("Курьер локациясы күтилип атыр.")}</p></section>`;
-    const stale=!o.courier_updated_at||Date.now()/1000-o.courier_updated_at>120;
+    const stale=!liveSharing(o)||!o.courier_updated_at||Date.now()/1000-o.courier_updated_at>120;
     const pins=[{lat:o.courier_latitude,lon:o.courier_longitude,label:tr("Курьер"),color:'#0963ce'}];
     if(o.latitude!=null&&o.longitude!=null)pins.push({lat:o.latitude,lon:o.longitude,label:tr("Мәнзил"),color:'#ba371c'});
     return `<section class="tracking-map"><strong>${icon('truck')}${tr("Курьер локациясы")}</strong><p class="sub">${stale?tr("Курьер локациясы ескирди."):tr("Курьер локациясы жаңаланып тур.")}</p>${mapSvg(pins)}<small>${tr("Карта автомат түрде 15 секунд сайын жаңаланады.")}</small></section>`;
 }
-function mapLink(o){let url;if(o.latitude!==null&&o.longitude!==null)url=`https://www.google.com/maps/dir/?api=1&destination=${o.latitude},${o.longitude}`;else url='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(o.delivery_address+', Nukus');return `<a class="secondary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('pin')}${tr("Карта")}</a>`}
+function mapLink(o){
+    const point=o.latitude!=null && o.longitude!=null;
+    const address=encodeURIComponent((o.delivery_address||'')+', Nukus');
+    const google=point?`https://www.google.com/maps/dir/?api=1&destination=${o.latitude},${o.longitude}`:`https://www.google.com/maps/search/?api=1&query=${address}`;
+    const yandex=point?`https://yandex.uz/maps/?rtext=~${o.latitude},${o.longitude}&rtt=auto`:`https://yandex.uz/maps/?text=${address}`;
+    return [[google,'Google Maps'],[yandex,'Yandex Maps']].map(([url,name])=>`<a class="secondary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('pin')}${name}</a>`).join('');
+}
 function date(seconds){return new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Samarkand'}).format(new Date(seconds*1000))}
 function ordersPage(){let orders=state.orders.filter(o=>state.filter==='all'||(state.filter==='active'?!['delivered','cancelled'].includes(o.state):o.state===state.filter));if(state.search)orders=orders.filter(o=>(o.id+' '+o.full_name+' '+o.delivery_address).toLowerCase().includes(state.search.toLowerCase()));return `<div class="welcome"><div><div class="eyebrow">${state.role==='customer'?tr("Сиздиң буйыртпаларыңыз"):tr("Жумыс кеңислиги")}</div><h1>${state.role==='customer'?tr("Буйыртпаларым"):tr("Буйыртпалар")}</h1><p class="sub">${tr("Соңғы")} 100 ${tr("буйыртпа")} · ${tr("жағдайы автомат жаңаланады")}</p></div><button class="secondary" data-action="refresh">${icon('refresh')}${tr("Жаңалаў")}</button></div><div class="filters">${[['all',tr("Барлығы")],['active',tr("Белсенди")],['pending',tr("Жаңа")],['delivered',tr("Тапсырылды")]].map(([v,t])=>`<button class="filter ${state.filter===v?'active':''}" data-filter="${v}">${t}</button>`).join('')}</div>${state.role==='admin'?`<input class="search" id="order-search" type="search" placeholder="${tr("Буйыртпа")} №, ${tr("қарыйдар ямаса мәнзил")}" value="${esc(state.search)}">`:''}<div class="order-list orders-columns">${orders.length?orders.map(orderCard).join(''):empty(tr("Буйыртпа табылмады"),tr("Жаңа буйыртпа бергенде, оның жағдайы усы жерде көринеди."))}</div>`}
 function empty(title,subtitle){return `<div class="card empty"><span class="iconbox">${icon('box')}</span><h2>${title}</h2><p>${subtitle}</p><button class="primary" data-page="home">${tr("Бас бетке")}</button></div>`}

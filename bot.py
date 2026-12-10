@@ -194,6 +194,10 @@ def order_keyboard(order, *, show_payment=True):
     rows = []
     if order["latitude"] is not None:
         rows.append([InlineKeyboardButton("Google Maps", url=map_url(order))])
+    elif order["delivery_address"]:
+        search = "https://www.google.com/maps/search/?" + urlencode({"api":1,"query":order["delivery_address"]+", Nukus"})
+        if len(search)<=2048:
+            rows.append([InlineKeyboardButton("Google Maps", url=search)])
     url = yandex_url(order["latitude"], order["longitude"], order["delivery_address"])
     if url:
         button = InlineKeyboardButton("Yandex Maps", url=url)

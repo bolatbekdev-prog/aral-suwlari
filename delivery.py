@@ -78,15 +78,13 @@ class DeliveryService:
 
     def trip_keyboard(self, delivery):
         order_id = delivery["order_id"]
-        if self.app_url:
-            return self.chat_keyboard(order_id) if _chat_open(delivery) else None
         rows = []
         if _has_target_coordinates(delivery):
             query = f"{delivery['target_latitude']:.7f},{delivery['target_longitude']:.7f}"
         else:
             query = delivery["delivery_address"]
         maps = []
-        if _has_target_coordinates(delivery):
+        if not self.app_url and _has_target_coordinates(delivery):
             rows.append([InlineKeyboardButton("📍 Telegram картасы", callback_data=f"point:{order_id}")])
         if query:
             url = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": query})
@@ -759,6 +757,14 @@ class DeliveryService:
                     order=self.store.order(oid)
                     await bot.send_message(uid,f"Жаңа буйыртпа #{oid} · {order['liters']} литр\n{order['delivery_address'] or 'Мәнзил картада көрсетилген'}",
                         reply_markup=None if self.app_url else InlineKeyboardMarkup([[InlineKeyboardButton('Қабыл етиў',callback_data=f'claim:{oid}')]]))
+                elif kind=='share_live':
+                    if trip and trip['state']=='en_route' and trip['courier_id']==uid and (
+                        trip['tracking_stopped'] or (trip['live_until'] or 0)<=time.time()
+                    ):
+                        user=self.store.user(uid)
+                        help_text=("Откройте 📎 → Геопозиция → Транслировать геопозицию. Выберите время и отправьте в этот чат."
+                                   if user and user['language']=='ru' else LIVE_HELP)
+                        await bot.send_message(uid,f"📍 #{oid} · {help_text}",reply_markup=self.trip_keyboard(trip))
                 else:
                     await bot.send_message(uid,f"Буйыртпа #{oid} қабыл етилди. Жеткериўши: {trip['courier_name'] or trip['courier_id']}.")
             except (Forbidden,BadRequest):

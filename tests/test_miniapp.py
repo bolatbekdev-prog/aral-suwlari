@@ -155,12 +155,16 @@ class MiniAppTests(unittest.TestCase):
         endpoint = f'/api/orders/{oid}'
         self.assertEqual(self.call(endpoint + '/assign', {'courier_id': 3}, uid=2)[0], 200)
         self.assertEqual(self.call(endpoint + '/accept', {}, uid=3)[0], 200)
+        self.assertEqual(self.call(endpoint + '/depart', {}, uid=4)[0], 403)
+        self.assertEqual(self.call(endpoint + '/depart', {}, uid=3)[0], 200)
         s = self.app.connection()
         try:
             point_time = time.time()
-            with s.db:
-                s.db.execute("UPDATE deliveries SET latitude=?,longitude=?,updated_at=? WHERE order_id=?",
-                             (42.46, 59.61, point_time, oid))
+            self.assertIsNotNone(s.db.execute(
+                "SELECT 1 FROM courier_bulletins WHERE order_id=? AND recipient_id=3 AND kind='share_live'",
+                (oid,)).fetchone())
+            self.assertTrue(s.record_location(oid,3,latitude=42.46,longitude=59.61,accuracy=10,
+                updated_at=point_time,source_message_id=10,live_until=point_time+900,update_id=50))
             s.track_user(user_id=5, chat_id=5, full_name='Other customer', username=None)
         finally:
             s.close()
