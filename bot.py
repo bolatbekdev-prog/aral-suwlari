@@ -250,7 +250,7 @@ class AralBot:
         self.store = store
         self.bottle_file_ids = ()
         self.delivery_lock = asyncio.Lock()
-        self.delivery = DeliveryService(settings, store)
+        self.delivery = DeliveryService(settings, store, self.send_courier_card)
         self.ads = Advertising(self)
         self.app_url = mini_app_url()
 
@@ -358,6 +358,13 @@ class AralBot:
         rows = [list(row) for row in order_keyboard(order, show_payment=not self.app_url).inline_keyboard]
         rows.extend(self.delivery.order_buttons(order, viewer or self.settings.admin_id))
         return InlineKeyboardMarkup(rows)
+
+    async def send_courier_card(self, bot, uid, order, buttons=(), note=""):
+        rows = list(order_keyboard(order, show_payment=False).inline_keyboard)
+        if buttons:
+            rows.append(buttons)
+        return await bot.send_message(uid, self.admin_order_text(order) + note, parse_mode=ParseMode.HTML,
+                                      reply_markup=InlineKeyboardMarkup(rows), disable_web_page_preview=True)
 
     def admin_order_text(self, order):
         text = order_text(order, self.store.notification_status(order["id"], "customer_accepted"))

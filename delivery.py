@@ -47,10 +47,11 @@ def _has_target_coordinates(delivery):
 
 
 class DeliveryService:
-    def __init__(self, settings, store):
+    def __init__(self, settings, store, send_courier_card):
         self.app_url = mini_app_url()
         self.settings = settings
         self.store = store
+        self.send_courier_card = send_courier_card
         self.flush_lock = asyncio.Lock()
         self.map_retry_at = {}
 
@@ -321,8 +322,14 @@ class DeliveryService:
             order = self.store.order(int(raw)) if re.fullmatch(r"[1-9][0-9]{0,11}", raw) else None
             trip = self.store.delivery(order["id"]) if order else None
             uid = query.from_user.id
+            offered = order and not trip and self.store.has_role(uid,'courier') and self.store.db.execute("""
+                SELECT 1 FROM active_orders o WHERE o.id=? AND o.user_id!=?
+                AND NOT EXISTS(SELECT 1 FROM order_nominees WHERE order_id=o.id AND courier!=?)
+                AND (EXISTS(SELECT 1 FROM courier_bulletins WHERE order_id=o.id AND recipient_id=? AND kind='new')
+                    OR EXISTS(SELECT 1 FROM courier_offers WHERE order_id=o.id AND uid=? AND expires>?))
+                """,(order["id"],uid,uid,uid,uid,time.time())).fetchone()
             if not (_private(update) and order and order["latitude"] is not None and
-                    (self.is_admin(uid) or uid == order["user_id"] or (trip and uid == trip["courier_id"]))):
+                    (self.is_admin(uid) or uid == order["user_id"] or offered or (trip and uid == trip["courier_id"]))):
                 await query.answer("Бул мәнзил сизге тийисли емес.", show_alert=True)
                 return True
             await query.answer()
@@ -716,15 +723,11 @@ class DeliveryService:
         for offer in db.execute("SELECT * FROM courier_offers WHERE sent=0 AND retry<=? AND expires>?",
                                 (time.time(),time.time())).fetchall():
             order=self.store.order(offer["order_id"])
-            coords=(f"{order['latitude']:.5f}, {order['longitude']:.5f}" if order["latitude"] is not None
-                    else order["delivery_address"] or "")
-            label=f"{order['liters']} литр" if order["liters"] else ""
             try:
-                await bot.send_message(offer["uid"],f"🚚 Жаңа буйыртпа #{order['id']} · {label}\n"
-                        f"{water_label(order['water_option'])}\n📍 {coords}\n3 минут ишинде таңлаң.",
-                        reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton("✅ Қабыл етиў",callback_data=f"offer:take:{offer['id']}"),
-                            InlineKeyboardButton("Өткизип жибериў",callback_data=f"offer:skip:{offer['id']}")]]))
+                await self.send_courier_card(bot, offer["uid"], order, [
+                    InlineKeyboardButton("✅ Қабыл етиў",callback_data=f"offer:take:{offer['id']}"),
+                    InlineKeyboardButton("Өткизип жибериў",callback_data=f"offer:skip:{offer['id']}"),
+                ], "\n3 минут ишинде таңлаң.")
             except (Forbidden,BadRequest):
                 self.store.dismiss_offer(offer)
             except TelegramError as error:
@@ -755,8 +758,8 @@ class DeliveryService:
             try:
                 if kind=='new':
                     order=self.store.order(oid)
-                    await bot.send_message(uid,f"Жаңа буйыртпа #{oid} · {order['liters']} литр\n{order['delivery_address'] or 'Мәнзил картада көрсетилген'}",
-                        reply_markup=None if self.app_url else InlineKeyboardMarkup([[InlineKeyboardButton('Қабыл етиў',callback_data=f'claim:{oid}')]]))
+                    buttons = [] if self.app_url else [InlineKeyboardButton('Қабыл етиў',callback_data=f'claim:{oid}')]
+                    await self.send_courier_card(bot, uid, order, buttons)
                 elif kind=='share_live':
                     if trip and trip['state']=='en_route' and trip['courier_id']==uid and (
                         trip['tracking_stopped'] or (trip['live_until'] or 0)<=time.time()
