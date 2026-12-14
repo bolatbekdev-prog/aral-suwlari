@@ -245,6 +245,14 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await harness.confirm(self,second["id"],courier)
         self.assertEqual(self.store.active_delivery(courier)["order_id"], second["id"])
 
+    async def test_admin_added_after_order_receives_open_order_card(self):
+        order = await self.make_order()
+        late_admin = 889900
+        self.store.track_user(user_id=late_admin,chat_id=late_admin,full_name="Late admin",username=None)
+        self.store.add_role(late_admin,"admin")
+        await self.service.deliver(self.app.bot)
+        self.assertTrue(self.sent_to(late_admin,f"#{order['id']}"))
+
     async def test_admin_starts_once_and_customer_receives_trip_and_chat(self):
         trip = await self.trip()
         self.assertEqual(trip["courier_id"], ADMIN)

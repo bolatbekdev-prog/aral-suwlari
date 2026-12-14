@@ -204,6 +204,7 @@ class MiniApp:
             view = query.get('view','customer')
             if view not in roles: raise APIError(403,'Рухсат жоқ.')
             where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('(d.courier_id=? OR (d.order_id IS NULL AND (n.courier=? OR (n.courier IS NULL AND c.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers f WHERE f.order_id=o.id AND f.uid!=?)))))',(uid,uid,uid)) if view=='courier' else ('1=1',())
+            limit_clause = 'LIMIT 100' if view == 'customer' else ''
             rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
                 d.live_until,d.tracking_stopped,d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
                 h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity,i.total_bottles,i.handled_count,
@@ -216,7 +217,7 @@ class MiniApp:
                 LEFT JOIN order_prices p ON p.order_id=o.id LEFT JOIN pump_awards a ON a.order_id=o.id
                 LEFT JOIN deliveries d ON o.id=d.order_id LEFT JOIN handoffs h ON o.id=h.order_id
                 LEFT JOIN users u ON u.user_id=d.courier_id LEFT JOIN miniapp_items i ON i.order_id=o.id
-                WHERE {where} ORDER BY o.id DESC LIMIT 100''',params).fetchall()
+                WHERE {where} ORDER BY o.id DESC {limit_clause}''',params).fetchall()
             orders=[self.public_order(row) for row in rows]
             if view=='courier':
                 for order in orders:

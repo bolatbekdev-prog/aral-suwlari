@@ -3,6 +3,7 @@ import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 from database import Store
@@ -75,3 +76,14 @@ class WaterRouteTests(unittest.TestCase):
                 self.assertEqual(book['Буйыртпалар']['C2'].data_type,'s')
         dec=day.replace(year=2026,month=12,day=31)
         self.assertEqual(next_start(period_start(dec,'oy'),'oy').date().isoformat(),'2027-01-01')
+
+    def test_prior_day_scheduled_order_is_dispatched_without_stale_presence(self):
+        order = self.order(1,42.01,20,'evening')
+        with self.store.db:
+            self.store.db.execute('UPDATE orders SET created_at=? WHERE id=?',(time.time()-86400,order))
+        with patch('routing.in_window', return_value=False):
+            self.store.dispatch_waiting()
+            offer=self.store.db.execute('SELECT * FROM courier_offers WHERE order_id=?',(order,)).fetchone()
+            self.assertIsNotNone(offer)
+            self.assertTrue(self.store.confirm_offer(offer))
+        self.assertEqual(self.store.delivery(order)['courier_id'],10)

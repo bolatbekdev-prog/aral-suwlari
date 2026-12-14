@@ -32,6 +32,11 @@ def in_window(slot, now):
     return slot in ('now', 'home') or (slot == 'afternoon' and 13 <= hour < 18) or (slot == 'evening' and 18 <= hour < 22)
 
 
+def order_is_from_prior_day(created_at, now):
+    """Avoid stranding an order when its requested delivery day has passed."""
+    return datetime.fromtimestamp(created_at, LOCAL).date() < datetime.fromtimestamp(now, LOCAL).date()
+
+
 class RouteStore:
     def init_routes(self):
         self.db.executescript("""
@@ -104,9 +109,10 @@ class RouteStore:
                         p["available_ml"]>=int(Decimal(order["liters"] or "0")*1000)),default=math.inf)
         for o in sorted(orders,key=nearest):
             slot = o['slot'] or 'now'
-            if not in_window(slot,now):
+            prior_day = order_is_from_prior_day(o['created_at'],now)
+            if not prior_day and not in_window(slot,now):
                 continue
-            if slot != 'now' and not self.db.execute(
+            if slot != 'now' and not prior_day and not self.db.execute(
                     "SELECT 1 FROM presence WHERE order_id=? AND observed>=? AND expiry>?",
                     (o['id'],now-120,now)).fetchone():
                 continue
@@ -166,7 +172,8 @@ class RouteStore:
         order=self.order(offer["order_id"])
         now=time.time()
         slot=order["slot"] or "now"
-        if slot!="now" and (not in_window(slot,now) or not self.db.execute(
+        prior_day = order_is_from_prior_day(order["created_at"],now)
+        if slot!="now" and not prior_day and (not in_window(slot,now) or not self.db.execute(
                 "SELECT 1 FROM presence WHERE order_id=? AND observed>=? AND expiry>?",
                 (order["id"],now-120,now)).fetchone()):
             return False

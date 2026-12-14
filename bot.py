@@ -391,12 +391,20 @@ class AralBot:
     async def deliver(self, bot):
         """Retryable at-least-once sends; one worker per bot process."""
         async with self.delivery_lock:
+            # Admins added after an order arrived still need its open-order card.
+            with self.store.db:
+                self.store.db.execute("""INSERT OR IGNORE INTO staff_notices(order_id,user_id)
+                    SELECT o.id,r.user_id FROM active_orders o CROSS JOIN staff_roles r
+                    LEFT JOIN deliveries d ON d.order_id=o.id
+                    WHERE r.role='admin' AND r.user_id!=? AND (d.order_id IS NULL OR d.state!='arrived')
+                    AND NOT EXISTS(SELECT 1 FROM admin_cards c WHERE c.order_id=o.id AND c.admin_id=r.user_id)""",
+                    (self.settings.admin_id,))
             notices = self.store.db.execute("SELECT * FROM staff_notices WHERE retry_at<=?", (time.time(),)).fetchall()
             for notice in notices:
                 order = self.store.order(notice["order_id"])
                 recipient = notice["user_id"]
                 try:
-                    if order["status"] == "pending" and recipient != self.settings.admin_id and self.is_admin(recipient):
+                    if recipient != self.settings.admin_id and self.is_admin(recipient):
                         card = await bot.send_message(recipient, self.admin_order_text(order), parse_mode=ParseMode.HTML,
                                                reply_markup=self.admin_order_keyboard(order, recipient), disable_web_page_preview=True)
                         self.store.save_admin_card(order["id"], recipient, card.message_id)

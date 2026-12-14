@@ -83,6 +83,21 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(row['water_cost'] + row['bottle_cost'], total)
         self.assertEqual(self.call('/api/orders', dict(body,new_bottles=[-1,2]))[0], 400)
 
+    def test_staff_order_lists_include_older_backlog_beyond_customer_history_page(self):
+        first = None
+        for index in range(101):
+            request = dict(self.order, request_id=f'backlog-order-{index:05}')
+            code, result = self.call('/api/orders', request)
+            self.assertEqual(code, 200, result)
+            if first is None:
+                first = result['id']
+        admin_ids = {row['id'] for row in self.call('/api/orders?view=admin', uid=2)[1]['orders']}
+        courier_ids = {row['id'] for row in self.call('/api/orders?view=courier', uid=3)[1]['orders']}
+        customer_ids = {row['id'] for row in self.call('/api/orders?view=customer', uid=1)[1]['orders']}
+        self.assertIn(first, admin_ids)
+        self.assertIn(first, courier_ids)
+        self.assertNotIn(first, customer_ids)
+
     def test_prices_loyalty_and_reasoned_cancellation(self):
         def place(sequence,liters,bottle,count):
             request=dict(self.order,payment="cash",request_id=f'purchase-{sequence:012}',liters=liters,quantity=1,
