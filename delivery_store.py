@@ -279,8 +279,16 @@ class DeliveryStore(RouteStore):
 
     def _enqueue_delivery_events(self, order_id: int, action: str):
         if action == 'assigned':
-            self.db.execute("""INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind)
-                SELECT ?,user_id,'claimed' FROM staff_roles WHERE role IN ('admin','courier')""",(order_id,))
+            assigned=self.db.execute("SELECT courier_id FROM deliveries WHERE order_id=?",(order_id,)).fetchone()
+            if assigned:
+                courier_id=assigned[0]
+                self.db.execute("""INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind)
+                    SELECT ?,user_id,'claimed' FROM staff_roles WHERE role='courier' AND user_id!=?""",
+                    (order_id,courier_id))
+                admin_id=getattr(self,'admin_id',None)
+                if admin_id and admin_id!=courier_id:
+                    self.db.execute("INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind) VALUES(?,?,'claimed')",
+                                    (order_id,admin_id))
 
         self.db.execute("""
             INSERT OR IGNORE INTO delivery_events(order_id, kind, recipient_id)

@@ -248,6 +248,7 @@ class AralBot:
     def __init__(self, settings: Settings, store: Store):
         self.settings = settings
         self.store = store
+        self.store.admin_id = settings.admin_id
         self.bottle_file_ids = ()
         self.delivery_lock = asyncio.Lock()
         self.delivery = DeliveryService(settings, store, self.send_courier_card)
@@ -901,18 +902,26 @@ class AralBot:
         with self.store.db:
             self.store.db.execute("INSERT OR REPLACE INTO payment_receipts VALUES(?,?)",(oid,message.message_id))
         sent = False
-        for admin in set(self.store.staff_ids("admin")) | {self.settings.admin_id}:
-            if not admin: continue
-            profile = self.store.user(admin)
+        recipients = set(self.store.staff_ids("admin")) | {self.settings.admin_id}
+        trip = self.store.delivery(oid)
+        if trip:
+            recipients.add(trip["courier_id"])
+        for recipient_id in recipients:
+            if not recipient_id: continue
+            profile = self.store.user(recipient_id)
             label = "Подтвердить оплату" if profile and profile["language"]=="ru" else "Төлемди тастыйықлаў"
             keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(label,callback_data=f"bank:{oid}:{message.message_id}")]])
             try:
-                await bot.copy_message(admin,uid,message.message_id,caption=f"Click · #{oid}" + (f" · {total:,} сум" if total is not None else ""),reply_markup=keyboard)
+                await bot.copy_message(recipient_id,uid,message.message_id,caption=f"Click · #{oid}" + (f" · {total:,} сум" if total is not None else ""),reply_markup=keyboard)
                 sent = True
             except TelegramError:
-                LOG.warning("Receipt delivery failed for order %s",oid)
+                LOG.warning("Receipt delivery failed for order %s to %s",oid,recipient_id)
         if sent:
-            await message.reply_text("Чек отправлен администратору." if ru else "Чек админге жиберилди.")
+            if ru:
+                response="Чек отправлен администратору и назначенному курьеру." if trip else "Чек отправлен администратору."
+            else:
+                response="Чек админге ҳәм бекитилген жеткериўшиге жиберилди." if trip else "Чек админге жиберилди."
+            await message.reply_text(response)
         else:
             await message.reply_text("Не удалось передать чек. Отправьте его повторно." if ru else "Чек жиберилмеди. Қайта жибериң.")
         return True
@@ -1182,13 +1191,30 @@ class AralBot:
             bank = re.fullmatch(r"bank:([1-9][0-9]{0,11}):([1-9][0-9]{0,11})",data)
             if bank:
                 order_id = int(bank[1])
-                if self.is_admin(uid):
+                trip = self.store.delivery(order_id)
+                courier_check = bool(trip and trip["courier_id"]==uid and self.store.has_role(uid,"courier"))
+                if self.is_admin(uid) or courier_check:
                     with self.store.db:
                         changed = self.store.db.execute("""UPDATE orders SET payment_verified_by=? WHERE id=?
-                            AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL AND EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=orders.id AND message_id=?)""",(uid,order_id,int(bank[2]))).rowcount
+                            AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL
+                            AND NOT EXISTS(SELECT 1 FROM handoffs WHERE order_id=orders.id)
+                            AND EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=orders.id AND message_id=?)
+                            AND (?=1 OR EXISTS(SELECT 1 FROM deliveries WHERE order_id=orders.id AND courier_id=?))""",
+                            (uid,order_id,int(bank[2]),int(not courier_check),uid)).rowcount
                     await query.answer("Төлем тастыйықланды." if changed else "Қайта тастыйықлаў талап етилмейди.",show_alert=True)
                     if changed:
-                        await context.bot.send_message(self.store.order(order_id)["chat_id"],f"✅ #{order_id} · Карта төлеми тастыйықланды.")
+                        order=self.store.order(order_id)
+                        await context.bot.send_message(order["chat_id"],f"✅ #{order_id} · Карта төлеми тастыйықланды.")
+                        if courier_check:
+                            user=self.store.user(uid)
+                            name=user["full_name"] if user else str(uid)
+                            admin=self.settings.admin_id
+                            if admin and admin!=uid:
+                                profile=self.store.user(admin)
+                                text=(f"✅ Курьер {name} подтвердил оплату по заказу №{order_id}."
+                                      if profile and profile["language"]=="ru" else
+                                      f"✅ Курьер {name} #{order_id} буйыртпасының карта төлемин тастыйықлады.")
+                                await context.bot.send_message(admin,text)
                     return
             await query.answer("Түйме ескирген ямаса рухсат жоқ.",show_alert=True)
             return

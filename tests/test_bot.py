@@ -257,14 +257,20 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order["payment_method"],"card")
         self.assertTrue(any(CARD_DETAILS in m["text"] for m in self.sent_to(CUSTOMER)))
         await register(self)
+        self.store.add_role(778899,"courier")
+        self.store.track_user(user_id=778899,chat_id=778899,full_name="Second courier",username=None)
         await confirm(self,order["id"])
+        await self.service.delivery.flush(self.app.bot)
+        self.assertTrue(any(f"#{order['id']}" in m["text"] and ("принял заказ" in m["text"] or "алды" in m["text"]) for m in self.sent_to(ADMIN)), self.sent_to(ADMIN))
+        self.assertTrue(any(f"#{order['id']}" in m["text"] and ("алды" in m["text"] or "принял заказ" in m["text"]) for m in self.sent_to(778899)), self.sent_to(778899))
         await self.message(message_id=902,caption=f"#{order['id']}",photo=[{"file_id":"photo","file_unique_id":"unique","width":20,"height":20}])
         receipt=next(p for m,p in reversed(self.transport.calls) if m=="copyMessage")
         self.assertEqual(receipt["chat_id"],ADMIN)
-        verify=receipt["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        courier_receipt=next(p for m,p in reversed(self.transport.calls) if m=="copyMessage" and p["chat_id"]==OTHER)
+        verify=courier_receipt["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
         await self.callback(verify,CUSTOMER,CUSTOMER)
         self.assertIsNone(self.store.order(order["id"])["payment_verified_by"])
-        await self.callback(verify,OTHER,OTHER)
+        await self.callback(verify,778899,778899)
         self.assertIsNone(self.store.order(order["id"])["payment_verified_by"])
         await self.callback(verify)
         self.assertEqual(self.store.order(order["id"])["payment_verified_by"],ADMIN)
@@ -272,6 +278,25 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         book=load_workbook(BytesIO(self.transport.last_document))
         pending=book["Тастыйықлаў күтилип атыр"]
         self.assertEqual((pending["F2"].value,pending["G2"].value),("Пластик карта","Тастыйықланды"))
+
+    async def test_assigned_courier_can_verify_card_receipt_and_admin_is_notified(self):
+        await register(self)
+        from time import time
+        now=time()
+        self.store.track_user(user_id=CUSTOMER,chat_id=CUSTOMER,full_name="Customer",username=None)
+        with self.store.db:
+            cur=self.store.db.execute("""INSERT INTO orders(user_id,chat_id,full_name,phone,created_at,source_message_id,
+                water_option,liters,payment_method,slot,status,accepted_at,accepted_by)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",(CUSTOMER,CUSTOMER,"Customer","+998901234567",now,765432,
+                "💧 Өз ыдысыма қуйып бериң","20","card","now","accepted",now,ADMIN))
+            oid=cur.lastrowid
+            self.store.assign_delivery(oid,OTHER,connect_chat=True)
+            self.store.save_price(oid,20,0)
+            self.store.db.execute("INSERT INTO payment_receipts VALUES(?,?)",(oid,903))
+        callback=f"bank:{oid}:903"
+        await self.callback(callback,user_id=OTHER,chat_id=OTHER)
+        self.assertEqual(self.store.order(oid)["payment_verified_by"],OTHER)
+        self.assertTrue(any(f"#{oid}" in m["text"] and ("подтвердил оплату" in m["text"] or "тастыйықлады" in m["text"]) for m in self.sent_to(ADMIN)))
 
     async def test_ad_requires_admin_preview_and_confirmation(self):
         from types import SimpleNamespace

@@ -568,6 +568,16 @@ class DeliveryService:
 
     async def _send_event(self, bot, event, delivery):
         order_id, kind = delivery["order_id"], event["kind"]
+        if kind == "assigned_courier":
+            receipt=self.store.db.execute("SELECT message_id FROM payment_receipts WHERE order_id=?",(order_id,)).fetchone()
+            if receipt and delivery["payment_method"]=="card" and not delivery["payment_verified_by"]:
+                receipt_button=InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "Төлемди тастыйықлаў",callback_data=f"bank:{order_id}:{receipt['message_id']}")]])
+                try:
+                    await bot.copy_message(delivery["courier_id"],delivery["customer_chat_id"],receipt["message_id"],
+                        caption=f"Click · #{order_id} · чек тастыйықлаў ушын көриң",reply_markup=receipt_button)
+                except TelegramError:
+                    LOG.warning("Receipt delivery to assigned courier failed for order %s",order_id)
         if kind == "assigned_customer":
             text = (f"🚚 Буйыртпа #{order_id}: жеткериў басланды!\n"
                     f"Жеткериўши: {delivery['courier_name'] or delivery['courier_id']}. Жеткериўши жанлы локация жиберсе, оның жүриси усы чатта картада көринеди. "
@@ -752,7 +762,12 @@ class DeliveryService:
             oid,uid,kind=item['order_id'],item['recipient_id'],item['kind']
             trip=self.store.delivery(oid)
             nominee=db.execute("SELECT courier FROM order_nominees WHERE order_id=?",(oid,)).fetchone()
-            if self.store.cancelled(oid) or not self.store.has_role(uid,'courier') or (kind=='new' and (trip or (nominee and nominee[0]!=uid))):
+            if (self.store.cancelled(oid)
+                    or (kind=='new' and (not self.store.has_role(uid,'courier') or trip or (nominee and nominee[0]!=uid)))
+                    or (kind=='claimed' and (not trip or trip['courier_id']==uid
+                        or not (self.store.has_role(uid,'courier') or self.store.has_role(uid,'admin')
+                                or uid==getattr(self.store,'admin_id',None))))
+                    or (kind not in ('new','claimed') and not self.store.has_role(uid,'courier'))):
                 with db: db.execute('UPDATE courier_bulletins SET sent=1 WHERE order_id=? AND recipient_id=? AND kind=?',(oid,uid,kind))
                 continue
             try:
@@ -768,8 +783,14 @@ class DeliveryService:
                         help_text=("Откройте 📎 → Геопозиция → Транслировать геопозицию. Выберите время и отправьте в этот чат."
                                    if user and user['language']=='ru' else LIVE_HELP)
                         await bot.send_message(uid,f"📍 #{oid} · {help_text}",reply_markup=self.trip_keyboard(trip))
-                else:
-                    await bot.send_message(uid,f"Буйыртпа #{oid} қабыл етилди. Жеткериўши: {trip['courier_name'] or trip['courier_id']}.")
+                elif kind=='claimed':
+                    courier=self.store.user(trip['courier_id'])
+                    courier_name=courier['full_name'] if courier else str(trip['courier_id'])
+                    user=self.store.user(uid)
+                    text=(f"✅ Курьер {courier_name} принял заказ №{oid}."
+                          if user and user['language']=='ru' else
+                          f"✅ {courier_name} буйыртпа #{oid}ны алды.")
+                    await bot.send_message(uid,text)
             except (Forbidden,BadRequest):
                 with db: db.execute('UPDATE courier_bulletins SET sent=1 WHERE order_id=? AND recipient_id=? AND kind=?',(oid,uid,kind))
             except TelegramError as error:

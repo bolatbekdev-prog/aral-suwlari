@@ -233,7 +233,7 @@ class MiniAppTests(unittest.TestCase):
         s=self.app.connection()
         self.addCleanup(s.close)
         self.assertEqual(s.db.execute('SELECT COUNT(*) FROM deliveries WHERE order_id=?',(oid,)).fetchone()[0],1)
-        self.assertEqual(s.db.execute("SELECT COUNT(*) FROM courier_bulletins WHERE kind='claimed' AND order_id=?",(oid,)).fetchone()[0],3)
+        self.assertEqual(s.db.execute("SELECT COUNT(*) FROM courier_bulletins WHERE kind='claimed' AND order_id=?",(oid,)).fetchone()[0],2)
 
     def test_bad_checkout_does_not_create_orders(self):
         for override in ({'liters':-19},{'quantity':True},{'quantity':11},{'phone':'123'},

@@ -114,6 +114,7 @@ class MiniApp:
     def connection(self):
         store = Store.__new__(Store)
         store.db = sqlite3.connect(self.settings.database_path, timeout=10)
+        store.admin_id = self.settings.admin_id
         store.db.row_factory = sqlite3.Row
         store.db.execute('PRAGMA foreign_keys=ON')
         return store
