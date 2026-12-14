@@ -888,7 +888,7 @@ class AralBot:
             return False
         orders = self.store.db.execute("""SELECT o.id,p.water_cost+p.bottle_cost AS total FROM active_orders o
             LEFT JOIN order_prices p ON p.order_id=o.id WHERE o.user_id=? AND o.payment_method='card'
-            AND o.payment_verified_by IS NULL AND NOT EXISTS(SELECT 1 FROM handoffs h WHERE h.order_id=o.id)
+            AND o.payment_verified_by IS NULL
             AND (? IS NULL OR o.id=?) ORDER BY o.id DESC LIMIT 2""",
             (uid, number and int(number[1]), number and int(number[1]))).fetchall()
         ru = self.store.user(uid)["language"] == "ru"
@@ -1197,7 +1197,6 @@ class AralBot:
                     with self.store.db:
                         changed = self.store.db.execute("""UPDATE orders SET payment_verified_by=? WHERE id=?
                             AND id NOT IN (SELECT order_id FROM order_cancellations) AND payment_method='card' AND payment_verified_by IS NULL
-                            AND NOT EXISTS(SELECT 1 FROM handoffs WHERE order_id=orders.id)
                             AND EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=orders.id AND message_id=?)
                             AND (?=1 OR EXISTS(SELECT 1 FROM deliveries WHERE order_id=orders.id AND courier_id=?))""",
                             (uid,order_id,int(bank[2]),int(not courier_check),uid)).rowcount
