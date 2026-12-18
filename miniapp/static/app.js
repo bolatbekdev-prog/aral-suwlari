@@ -72,7 +72,7 @@ if(state.role==='admin'){
  return assign+cancel;
 }
 
-if(state.role==='courier'){const next={pending:['accept',tr('Қабыл етиў')],accepted:['accept',tr('Қабыл етиў')],assigned:['depart',tr("Жолға шығыў")],en_route:['arrive',tr("Мәнзилге жеттим")],arrived:['deliver',tr("Суўды тапсырдым")]}[o.state];return `${next?`<button class="primary" data-order="${o.id}" data-do="${next[0]}" data-mutate>${next[1]}</button>`:''}${o.courier_id===state.user.id||o.nominee===state.user.id?cancel:''}${o.phone?`<a class="secondary" href="tel:${esc(o.phone)}">${icon("phone")}${tr("Қоңыраў")}</a>`:''}${o.latitude!=null||o.delivery_address?mapLink(o):''}${o.state==="en_route"&&!liveSharing(o)?livePrompt():''}`}
+if(state.role==='courier'){const skip=['pending','accepted'].includes(o.state)?`<button class="secondary" data-order="${o.id}" data-do="skip" data-mutate>${tr("Өткизип жибериў")}</button>`:'';const next={pending:['accept',tr('Қабыл етиў')],accepted:['accept',tr('Қабыл етиў')],assigned:['depart',tr("Жолға шығыў")],en_route:['arrive',tr("Мәнзилге жеттим")],arrived:['deliver',tr("Суўды тапсырдым")]}[o.state];return `${next?`<button class="primary" data-order="${o.id}" data-do="${next[0]}" data-mutate>${next[1]}</button>`:''}${skip}${o.courier_id===state.user.id||o.nominee===state.user.id?cancel:''}${o.phone?`<a class="secondary" href="tel:${esc(o.phone)}">${icon("phone")}${tr("Қоңыраў")}</a>`:''}${o.latitude!=null||o.delivery_address?mapLink(o):''}${o.state==="en_route"&&!liveSharing(o)?livePrompt():''}`}
 return cancel}
 function paymentButton(o){return o.payment_method==='card'&&!o.payment_verified_by?`<button class="secondary" data-order="${o.id}" data-do="payment" data-mutate>${tr("Төлемди тастыйықлаў")}</button>`:''}
 function distanceKm(o,c){

@@ -220,12 +220,44 @@ class DeliveryStore(RouteStore):
             if self.cancelled(order_id) or (nominee and nominee[0]!=courier_id) or not order or order['user_id']==courier_id:
                 return False
             self.db.execute('INSERT OR IGNORE INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)',
-                            (order_id,courier_id,time.time()+60))
+                            (order_id,courier_id,time.time()+3153600000))
             offer=self.db.execute('SELECT id FROM courier_offers WHERE order_id=? AND uid=?',(order_id,courier_id)).fetchone()
             if not offer:
                 return False
             entry=self.db.execute('SELECT * FROM courier_offers WHERE id=?',(offer['id'],)).fetchone()
             return self.confirm_offer(entry)
+
+    def admin_assign_order(self, order_id: int, courier_id: int, admin_id: int) -> bool:
+        order = self.order(order_id)
+        if not order or self.cancelled(order_id) or self.delivery(order_id):
+            return False
+        if not self.has_role(courier_id, "courier") or order["user_id"] == courier_id:
+            return False
+        now = time.time()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.delivery(order_id) or self.cancelled(order_id):
+                return False
+            self.db.execute("INSERT OR REPLACE INTO order_nominees VALUES(?,?)", (order_id, courier_id))
+            self.db.execute("DELETE FROM courier_offers WHERE order_id=?", (order_id,))
+            self.db.execute("INSERT INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)",
+                            (order_id, courier_id, now + 3153600000))
+            offer_id = self.db.execute(
+                "SELECT id FROM courier_offers WHERE order_id=? AND uid=?",
+                (order_id, courier_id),
+            ).fetchone()["id"]
+            if order["status"] == "pending":
+                self.db.execute(
+                    "UPDATE orders SET status='accepted', accepted_at=?, accepted_by=? WHERE id=? AND status='pending'",
+                    (now, admin_id, order_id),
+                )
+                self.db.execute("INSERT OR IGNORE INTO outbox(order_id,kind) VALUES(?,'customer_accepted')", (order_id,))
+        ok = self.assign_delivery(order_id, courier_id, connect_chat=True, offer_id=offer_id)
+        if not ok:
+            with self.db:
+                self.db.execute("DELETE FROM courier_offers WHERE id=?", (offer_id,))
+                self.db.execute("DELETE FROM order_nominees WHERE order_id=? AND courier=?", (order_id, courier_id))
+        return ok
 
     def assign_delivery(self, order_id: int, courier_id: int, *, connect_chat=False, route_ml=None, offer_id=None) -> bool:
         """Start an accepted order; caller must authorize the configured admin."""
@@ -283,7 +315,7 @@ class DeliveryStore(RouteStore):
             if assigned:
                 courier_id=assigned[0]
                 self.db.execute("""INSERT OR IGNORE INTO courier_bulletins(order_id,recipient_id,kind)
-                    SELECT ?,user_id,'claimed' FROM staff_roles WHERE role='courier' AND user_id!=?""",
+                    SELECT ?,user_id,'claimed' FROM staff_roles WHERE role IN ('courier','admin') AND user_id!=?""",
                     (order_id,courier_id))
                 admin_id=getattr(self,'admin_id',None)
                 if admin_id and admin_id!=courier_id:

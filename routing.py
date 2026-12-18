@@ -159,7 +159,7 @@ class RouteStore:
                 uid = min(candidates)[-1]
                 with self.db:
                     self.db.execute("INSERT OR IGNORE INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)",
-                                    (o["id"],uid,now+180))
+                                    (o["id"],uid,now+3153600000))
 
     def dismiss_offer(self,offer):
         with self.db:

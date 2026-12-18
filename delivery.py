@@ -104,10 +104,12 @@ class DeliveryService:
         return InlineKeyboardMarkup(rows)
 
     def order_buttons(self, order, viewer):
-        if order["status"] != "accepted":
+        if self.store.cancelled(order["id"]):
             return []
         delivery = self.store.delivery(order["id"])
         if delivery is None:
+            if self.is_admin(viewer) and self.store.staff_ids("courier"):
+                return [[InlineKeyboardButton("🚚 Жеткериўши бириктириў", callback_data=f"couriers:{order['id']}")]]
             return []
         if viewer != delivery["courier_id"]:
             return []
@@ -255,7 +257,25 @@ class DeliveryService:
             raw=data[6:]
             ok=bool(_private(update) and raw.isdigit() and self.store.claim_order(int(raw),query.from_user.id))
             await query.answer('Буйыртпа қабыл етилди.' if ok else 'Буйыртпа алынған ямаса сиз ҳәзир бәнтсиз.',show_alert=True)
-            if ok: await self.flush(context.bot)
+            if ok:
+                await self.flush(context.bot)
+                await self.courier_bulletins(context.bot)
+            return True
+        if data.startswith('skip:'):
+            raw = data[5:]
+            uid = query.from_user.id
+            if not (_private(update) and raw.isdigit() and self.store.has_role(uid, "courier")):
+                await query.answer("Бул түйме сизге тийисли емес.", show_alert=True)
+                return True
+            oid = int(raw)
+            with self.store.db:
+                self.store.db.execute("DELETE FROM courier_offers WHERE order_id=? AND uid=?", (oid, uid))
+                self.store.db.execute("INSERT OR REPLACE INTO offer_cooldowns VALUES(?,?,?)", (oid, uid, time.time() + 300))
+            await query.answer("Буйыртпа өткизип жиберилди.")
+            try:
+                await query.edit_message_text(f"#{oid} · Өткизип жиберилди.")
+            except TelegramError:
+                pass
             return True
         if data.startswith("offer:"):
             match=re.fullmatch(r"offer:(take|skip):([1-9][0-9]{0,17})",data)
@@ -289,7 +309,47 @@ class DeliveryService:
             await query.answer("Тапсырылғаны сақланды.")
             await query.edit_message_reply_markup(reply_markup=self.chat_keyboard(trip["order_id"]))
             return True
-        if data.startswith(("assign:", "couriers:", "dstart:")):
+        if data.startswith("couriers:"):
+            raw = data[9:]
+            uid = query.from_user.id
+            if not (_private(update) and self.is_admin(uid) and re.fullmatch(r"[1-9][0-9]{0,11}", raw)):
+                await query.answer("Бул түйме тек админ ушын.", show_alert=True)
+                return True
+            oid = int(raw)
+            order = self.store.order(oid)
+            if not order or self.store.cancelled(oid) or self.store.delivery(oid):
+                await query.answer("Буйыртпа алынған ямаса бийкар етилген.", show_alert=True)
+                return True
+            couriers = [cid for cid in self.store.staff_ids("courier") if cid != order["user_id"]]
+            if not couriers:
+                await query.answer("Жеткериўшилер жоқ.", show_alert=True)
+                return True
+            rows = []
+            for cid in couriers:
+                user = self.store.user(cid)
+                label = (user["full_name"] if user and user["full_name"] else str(cid))[:40]
+                rows.append([InlineKeyboardButton(f"🚚 {label}", callback_data=f"assign:{oid}:{cid}")])
+            await query.answer()
+            await query.message.reply_text(f"#{oid} · Жеткериўшини таңлаң:", reply_markup=InlineKeyboardMarkup(rows))
+            return True
+        if data.startswith("assign:"):
+            match = re.fullmatch(r"assign:([1-9][0-9]{0,11}):([1-9][0-9]{0,17})", data)
+            uid = query.from_user.id
+            if not (_private(update) and self.is_admin(uid) and match):
+                await query.answer("Бул түйме тек админ ушын.", show_alert=True)
+                return True
+            oid, cid = int(match[1]), int(match[2])
+            ok = self.store.admin_assign_order(oid, cid, uid)
+            if not ok:
+                await query.answer("Жеткериўши ҳәзир бәнт ямаса буйыртпа бириктирилген.", show_alert=True)
+                return True
+            courier = self.store.user(cid)
+            cname = courier["full_name"] if courier and courier["full_name"] else str(cid)
+            await query.answer(f"#{oid} · {cname} бириктирилди.")
+            await self.flush(context.bot)
+            await self.courier_bulletins(context.bot)
+            return True
+        if data.startswith("dstart:"):
             await query.answer("Бос жеткериўшини бот өзи белгилейди.", show_alert=True)
             return True
         if data.startswith("live:"):
@@ -737,7 +797,7 @@ class DeliveryService:
                 await self.send_courier_card(bot, offer["uid"], order, [
                     InlineKeyboardButton("✅ Қабыл етиў",callback_data=f"offer:take:{offer['id']}"),
                     InlineKeyboardButton("Өткизип жибериў",callback_data=f"offer:skip:{offer['id']}"),
-                ], "\n3 минут ишинде таңлаң.")
+                ])
             except (Forbidden,BadRequest):
                 self.store.dismiss_offer(offer)
             except TelegramError as error:
@@ -773,7 +833,10 @@ class DeliveryService:
             try:
                 if kind=='new':
                     order=self.store.order(oid)
-                    buttons = [] if self.app_url else [InlineKeyboardButton('Қабыл етиў',callback_data=f'claim:{oid}')]
+                    buttons = [
+                        InlineKeyboardButton("✅ Қабыл етиў", callback_data=f"claim:{oid}"),
+                        InlineKeyboardButton("Өткизип жибериў", callback_data=f"skip:{oid}"),
+                    ]
                     await self.send_courier_card(bot, uid, order, buttons)
                 elif kind=='share_live':
                     if trip and trip['state']=='en_route' and trip['courier_id']==uid and (

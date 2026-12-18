@@ -190,7 +190,8 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await harness.confirm(self,order['id'],ADMIN)
         edits = [call for call in self.calls("editMessageText") if call["chat_id"] == OTHER]
         self.assertIn("Жеткериў басланды", edits[-1]["text"])
-        self.assertEqual(len(self.sent_to(OTHER)), initial)
+        self.assertEqual(len(self.sent_to(OTHER)), initial + 1)
+        self.assertIn(f"#{order['id']}", self.sent_to(OTHER)[-1]["text"])
 
     async def test_native_destination_map_is_private(self):
         order = await self.make_order()

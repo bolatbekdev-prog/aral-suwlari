@@ -203,7 +203,7 @@ class MiniApp:
         if path == '/api/orders' and method == 'GET':
             view = query.get('view','customer')
             if view not in roles: raise APIError(403,'Рухсат жоқ.')
-            where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('(d.courier_id=? OR (d.order_id IS NULL AND (n.courier=? OR (n.courier IS NULL AND c.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers f WHERE f.order_id=o.id AND f.uid!=?)))))',(uid,uid,uid)) if view=='courier' else ('1=1',())
+            where, params = ('o.user_id=?',(uid,)) if view=='customer' else ('(d.courier_id=? OR (d.order_id IS NULL AND (n.courier=? OR (n.courier IS NULL AND c.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM courier_offers f WHERE f.order_id=o.id AND f.uid!=?) AND NOT EXISTS(SELECT 1 FROM offer_cooldowns cd WHERE cd.order_id=o.id AND cd.uid=? AND cd.until>?)))))',(uid,uid,uid,uid,time.time())) if view=='courier' else ('1=1',())
             limit_clause = 'LIMIT 100' if view == 'customer' else ''
             rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
                 d.live_until,d.tracking_stopped,d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
@@ -270,14 +270,14 @@ class MiniApp:
                 s.db.executemany('INSERT INTO outbox(order_id,kind) VALUES(?,?)',[(oid,'admin_order'),(oid,'customer_receipt')])
                 s.db.execute("INSERT OR IGNORE INTO staff_notices(order_id,user_id) SELECT ?,user_id FROM staff_roles WHERE role='admin'",(oid,))
             return {'id':oid}
-        match=re.fullmatch(r'/api/orders/([1-9][0-9]{0,11})/(accept|assign|depart|arrive|deliver|payment|cancel)',path)
+        match=re.fullmatch(r'/api/orders/([1-9][0-9]{0,11})/(accept|skip|assign|depart|arrive|deliver|payment|cancel)',path)
         if method=='POST' and match:
             oid,action=int(match[1]),match[2]
             order=s.order(oid); trip=s.delivery(oid)
             if not order: raise APIError(404,'Буйыртпа табылмады.')
             admin='admin' in roles
             courier='courier' in roles and trip and trip['courier_id']==uid
-            if action=='accept' and 'courier' not in roles: raise APIError(403,'Буйыртпаны жеткериўши қабыл етеди.')
+            if action in ('accept','skip') and 'courier' not in roles: raise APIError(403,'Буйыртпаны жеткериўши қабыл етеди.')
             if s.cancelled(oid): raise APIError(409,'Буйыртпа бийкар етилген.')
             if action=='assign' and not admin: raise APIError(403,'Тек админ ушын.')
             if action=='cancel':
@@ -288,16 +288,15 @@ class MiniApp:
             if action in ('depart','arrive','deliver') and not courier: raise APIError(403,'Бул жеткериў сизге тийисли емес.')
             if action=='payment': raise APIError(403,'Рухсат жоқ.')
             if action=='accept': ok=s.claim_order(oid,uid)
+            elif action=='skip':
+                with s.db:
+                    s.db.execute("DELETE FROM courier_offers WHERE order_id=? AND uid=?",(oid,uid))
+                    s.db.execute("INSERT OR REPLACE INTO offer_cooldowns VALUES(?,?,?)",(oid,uid,time.time()+300))
+                ok=True
             elif action=='assign':
                 cid=data.get('courier_id')
                 if type(cid) is not int or not s.has_role(cid,'courier'): raise APIError(400,'Курьерди таңлаңыз.')
-                with s.db:
-                    s.db.execute("BEGIN IMMEDIATE")
-                    ok=not s.delivery(oid) and not s.cancelled(oid) and s.has_role(cid,'courier')
-                    if ok:
-                        s.db.execute("INSERT OR REPLACE INTO order_nominees VALUES(?,?)",(oid,cid))
-                        s.db.execute("DELETE FROM courier_offers WHERE order_id=? AND uid!=?",(oid,cid))
-                        s.db.execute("INSERT OR REPLACE INTO courier_bulletins(order_id,recipient_id,kind) VALUES(?,?,'new')",(oid,cid))
+                ok=s.admin_assign_order(oid,cid,uid)
             elif action=='depart':
                 with s.db:
                     ok=s.db.execute("UPDATE deliveries SET state='en_route' WHERE order_id=? AND courier_id=? AND state='assigned' AND order_id NOT IN (SELECT order_id FROM order_cancellations)",(oid,uid)).rowcount>0

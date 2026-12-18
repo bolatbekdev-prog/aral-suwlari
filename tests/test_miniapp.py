@@ -124,7 +124,7 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(records()[third]['water_cost'],8400)
         self.assertEqual(action(third,'assign',2,{'courier_id':4}),200)
         self.assertEqual(action(third,'accept',3),409)
-        self.assertEqual(action(third,'accept',4),200)
+        self.assertEqual(records()[third]['courier_id'],4)
         self.assertEqual(action(third,'cancel',3,{'reason':'reason'}),403)
         self.assertEqual(action(third,'cancel',4,{'reason':'  '}),400)
         self.assertEqual(action(third,'cancel',4,{'reason':'Клиент перенёс заказ'}),200)
@@ -169,7 +169,6 @@ class MiniAppTests(unittest.TestCase):
         oid = self.create()
         endpoint = f'/api/orders/{oid}'
         self.assertEqual(self.call(endpoint + '/assign', {'courier_id': 3}, uid=2)[0], 200)
-        self.assertEqual(self.call(endpoint + '/accept', {}, uid=3)[0], 200)
         self.assertEqual(self.call(endpoint + '/depart', {}, uid=4)[0], 403)
         self.assertEqual(self.call(endpoint + '/depart', {}, uid=3)[0], 200)
         s = self.app.connection()
