@@ -413,6 +413,8 @@ class Store(DeliveryStore):
                 reserved=self.db.execute("SELECT ml FROM water_reservations WHERE order_id=?",(oid,)).fetchone()
                 if reserved:
                     self.db.execute("UPDATE loads SET available_ml=available_ml+? WHERE uid=?",(reserved[0],trip["courier_id"]))
+            from alerts import notify_order_cancelled
+            notify_order_cancelled(oid, reason)
             return True
 
     def order(self, order_id: int):
