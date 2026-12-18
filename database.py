@@ -414,7 +414,12 @@ class Store(DeliveryStore):
                 if reserved:
                     self.db.execute("UPDATE loads SET available_ml=available_ml+? WHERE uid=?",(reserved[0],trip["courier_id"]))
             from alerts import notify_order_cancelled
-            notify_order_cancelled(oid, reason)
+            staff = [
+                getattr(self, "admin_id", 0),
+                *self.staff_ids("admin"),
+                *self.staff_ids("courier"),
+            ]
+            notify_order_cancelled(oid, reason, recipients=staff)
             return True
 
     def order(self, order_id: int):

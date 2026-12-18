@@ -442,7 +442,13 @@ class AralBot:
                         )
                         self.store.save_admin_card(order["id"], self.settings.admin_id, card.message_id)
                         from alerts import notify_new_order
-                        notify_new_order(order)
+                        staff = [
+                            self.settings.admin_id,
+                            *self.settings.additional_admin_ids,
+                            *self.store.staff_ids("admin"),
+                            *self.store.staff_ids("courier"),
+                        ]
+                        notify_new_order(order, recipients=staff)
                     elif self.store.user(order["user_id"])["language"] == "ru":
                         accepted = kind == "customer_accepted"
                         label = "принят" if accepted else "сохранён"
