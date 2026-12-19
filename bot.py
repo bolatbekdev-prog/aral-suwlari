@@ -1274,6 +1274,12 @@ class AralBot:
         if not order:
             await query.answer("Буйыртпа табылмады.", show_alert=True)
             return
+        cancelled = self.store.cancelled(order_id)
+        if cancelled:
+            reason = (cancelled["reason"] or "").strip()
+            msg = f"❌ Буйыртпа #{order_id} бийкар етилген." + (f"\nСебеби: {reason}" if reason else "")
+            await query.answer(msg[:200], show_alert=True)
+            return
         if action == "view":
             await query.answer()
         else:

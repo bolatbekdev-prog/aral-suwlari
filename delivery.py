@@ -250,11 +250,27 @@ class DeliveryService:
         self.store.stop_chat(update.effective_user.id)
         await update.effective_message.reply_text("🚪 Сәўбет жабылды. Хабарлар екинши тәрепке жиберилмейди.")
 
+    def _cancelled_text(self, oid):
+        cancelled = self.store.cancelled(oid)
+        if not cancelled:
+            return None
+        reason = (cancelled["reason"] or "").strip()
+        return f"❌ Буйыртпа #{oid} бийкар етилген." + (f"\nСебеби: {reason}" if reason else "")
+
     async def callback(self, update, context):
         query = update.callback_query
         data = query.data or ""
         if data.startswith('claim:'):
             raw=data[6:]
+            if raw.isdigit():
+                notice = self._cancelled_text(int(raw))
+                if notice:
+                    await query.answer(notice[:200], show_alert=True)
+                    try:
+                        await query.edit_message_text(notice)
+                    except TelegramError:
+                        pass
+                    return True
             ok=bool(_private(update) and raw.isdigit() and self.store.claim_order(int(raw),query.from_user.id))
             await query.answer('Буйыртпа қабыл етилди.' if ok else 'Буйыртпа алынған ямаса сиз ҳәзир бәнтсиз.',show_alert=True)
             if ok:
@@ -268,6 +284,14 @@ class DeliveryService:
                 await query.answer("Бул түйме сизге тийисли емес.", show_alert=True)
                 return True
             oid = int(raw)
+            notice = self._cancelled_text(oid)
+            if notice:
+                await query.answer(notice[:200], show_alert=True)
+                try:
+                    await query.edit_message_text(notice)
+                except TelegramError:
+                    pass
+                return True
             with self.store.db:
                 self.store.db.execute("DELETE FROM courier_offers WHERE order_id=? AND uid=?", (oid, uid))
                 self.store.db.execute("INSERT OR REPLACE INTO offer_cooldowns VALUES(?,?,?)", (oid, uid, time.time() + 300))
@@ -284,6 +308,15 @@ class DeliveryService:
                         (int(match[2]),uid,time.time())).fetchone() if match and _private(update) else None
             if not offer or not self.store.has_role(uid,"courier"):
                 await query.answer("Усыныс ескирген ямаса сизге тийисли емес.",show_alert=True)
+                return True
+            notice = self._cancelled_text(offer["order_id"])
+            if notice:
+                self.store.dismiss_offer(offer)
+                await query.answer(notice[:200], show_alert=True)
+                try:
+                    await query.edit_message_text(notice)
+                except TelegramError:
+                    pass
                 return True
             taken=match[1]=="take" and self.store.confirm_offer(offer)
             if not taken:
@@ -316,8 +349,16 @@ class DeliveryService:
                 await query.answer("Бул түйме тек админ ушын.", show_alert=True)
                 return True
             oid = int(raw)
+            notice = self._cancelled_text(oid)
+            if notice:
+                await query.answer(notice[:200], show_alert=True)
+                try:
+                    await query.edit_message_text(notice)
+                except TelegramError:
+                    pass
+                return True
             order = self.store.order(oid)
-            if not order or self.store.cancelled(oid) or self.store.delivery(oid):
+            if not order or self.store.delivery(oid):
                 await query.answer("Буйыртпа алынған ямаса бийкар етилген.", show_alert=True)
                 return True
             couriers = [cid for cid in self.store.staff_ids("courier") if cid != order["user_id"]]
@@ -339,6 +380,14 @@ class DeliveryService:
                 await query.answer("Бул түйме тек админ ушын.", show_alert=True)
                 return True
             oid, cid = int(match[1]), int(match[2])
+            notice = self._cancelled_text(oid)
+            if notice:
+                await query.answer(notice[:200], show_alert=True)
+                try:
+                    await query.edit_message_text(notice)
+                except TelegramError:
+                    pass
+                return True
             ok = self.store.admin_assign_order(oid, cid, uid)
             if not ok:
                 await query.answer("Жеткериўши ҳәзир бәнт ямаса буйыртпа бириктирилген.", show_alert=True)
