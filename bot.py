@@ -675,10 +675,22 @@ class AralBot:
                 target = found["user_id"]
                 display_label = f"{found['full_name'] or target} ({found['phone'] or raw_arg})"
             elif not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg):
+                if command == "/addcourier":
+                    saved = self.store.add_pending_courier(raw_arg, update.effective_user.id)
+                    if saved:
+                        await update.message.reply_text(
+                            f"⏳ {saved} — жеткериўшилер нәўбетине сақланды!\n\n"
+                            "Telegram API телефон нөмири бойынша ID-ди өзи таба алмайды. "
+                            "Усы адам ботқа /start басып, телефон нөмирин жиберсе — автомат жеткериўши болады.\n"
+                            "Дәрриў қосыў ушын оның контактын (📎 → Контакт) ямаса forward хабарын жибериң."
+                        )
+                        return
+                elif command == "/delcourier" and self.store.remove_pending_courier(raw_arg):
+                    await update.message.reply_text(f"✅ {raw_arg} — күтиў дизиминен алынды.")
+                    return
                 context.user_data["staff_action"] = command
                 await update.message.reply_text(
-                    "Бул телефон нөмири менен пайдаланыўшы табылмады. "
-                    "Алды менен ол ботқа /start басып, телефон нөмирин жибериўи керек."
+                    "Дурыс телефон нөмирин жибериң (мысалы: +998 90 123 45 67 ямаса +7 982 926 92 68)."
                 )
                 return
         if target is None:
@@ -1010,6 +1022,11 @@ class AralBot:
                 staff_args = [str(fu.id)]
             await self.staff_action(update, context, pending, staff_args)
             return
+        if message.contact and message.contact.phone_number and not pending:
+            if self.store.activate_pending_courier(user.id, message.contact.phone_number):
+                await self.refresh_commands(context.bot, user.id)
+                await message.reply_text("✅ Сиз жеткериўши сыпатында белсендирилдиңиз! /start", reply_markup=self.menu(user.id))
+                return
         context.user_data.pop("staff_action", None)
         if self.app_url and button in (NEW_ORDER, STATUS, ADMIN_ORDERS, DELIVERIES):
             return await self.app_panel(update)

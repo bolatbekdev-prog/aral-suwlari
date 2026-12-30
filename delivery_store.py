@@ -48,6 +48,12 @@ class DeliveryStore(RouteStore):
                 message_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
                 retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(admin_id,message_id)
             );
+            CREATE TABLE IF NOT EXISTS pending_couriers (
+                phone_tail TEXT PRIMARY KEY,
+                phone TEXT NOT NULL,
+                added_by INTEGER NOT NULL,
+                created_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS removed_admins (user_id INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS staff_roles (
                 user_id INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','courier')),
@@ -116,13 +122,49 @@ class DeliveryStore(RouteStore):
         init_payment_cards(self.db)
         self.recover_stuck_couriers()
 
-    def find_user_by_phone(self, raw_phone: str):
+    def normalize_phone_tail(self, raw_phone: str) -> tuple[str, str] | None:
         digits = re.sub(r"\D", "", raw_phone or "")
-        if len(digits) == 9:
-            digits = "998" + digits
-        if len(digits) < 9:
+        if not 7 <= len(digits) <= 15:
             return None
-        tail = digits[-9:]
+        formatted = "+" + digits if not (raw_phone or "").strip().startswith("+") and len(digits) >= 10 else ("+" + digits if (raw_phone or "").strip().startswith("+") else "+998" + digits if len(digits) == 9 else digits)
+        return digits[-9:], formatted
+
+    def add_pending_courier(self, raw_phone: str, admin_id: int) -> str | None:
+        parsed = self.normalize_phone_tail(raw_phone)
+        if not parsed:
+            return None
+        tail, formatted = parsed
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO pending_couriers(phone_tail, phone, added_by, created_at) VALUES(?,?,?,?)",
+                (tail, formatted, admin_id, time.time()),
+            )
+        return formatted
+
+    def remove_pending_courier(self, raw_phone: str) -> bool:
+        parsed = self.normalize_phone_tail(raw_phone)
+        if not parsed:
+            return False
+        with self.db:
+            return bool(self.db.execute("DELETE FROM pending_couriers WHERE phone_tail=?", (parsed[0],)).rowcount)
+
+    def activate_pending_courier(self, user_id: int, raw_phone: str) -> bool:
+        parsed = self.normalize_phone_tail(raw_phone)
+        if not parsed:
+            return False
+        row = self.db.execute("SELECT * FROM pending_couriers WHERE phone_tail=?", (parsed[0],)).fetchone()
+        if not row:
+            return False
+        with self.db:
+            self.db.execute("DELETE FROM pending_couriers WHERE phone_tail=?", (parsed[0],))
+            self.db.execute("INSERT OR IGNORE INTO staff_roles(user_id, role) VALUES(?, 'courier')", (user_id,))
+        return True
+
+    def find_user_by_phone(self, raw_phone: str):
+        parsed = self.normalize_phone_tail(raw_phone)
+        if not parsed:
+            return None
+        tail = parsed[0]
         return self.db.execute(
             """SELECT * FROM users
                WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''),' ',''),'-',''),'(',''),')',''),'+','') LIKE ?

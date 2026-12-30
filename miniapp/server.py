@@ -228,13 +228,16 @@ class MiniApp:
             return s.reactivate_courier(uid)
         if path == '/api/couriers' and method == 'POST':
             if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
-            raw_phone = text(data, 'phone', 9, 25)
+            raw_phone = text(data, 'phone', 7, 25)
             found = s.find_user_by_phone(raw_phone)
             if not found:
-                raise APIError(404, 'Бул телефон нөмири менен пайдаланыўшы табылмады.')
+                saved = s.add_pending_courier(raw_phone, uid)
+                if not saved:
+                    raise APIError(400, 'Телефон нөмирин тексериңиз.')
+                return {'ok': True, 'pending': True, 'phone': saved}
             s.add_role(found['user_id'], 'courier')
             s.cancel_draft(found['user_id'])
-            return {'ok': True, 'courier': {
+            return {'ok': True, 'pending': False, 'courier': {
                 'user_id': found['user_id'],
                 'name': found['full_name'] or 'Курьер',
                 'phone': found['phone'] or raw_phone,
