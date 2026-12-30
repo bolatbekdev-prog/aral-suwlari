@@ -97,7 +97,7 @@ class DeliveryService:
         if maps:
             rows.append(maps)
         if _chat_open(delivery):
-            rows.append([InlineKeyboardButton("💬 Пайдаланыўшыға жазыў", callback_data=f"chat:{order_id}")])
+            rows.append([InlineKeyboardButton("📞 Nomer", callback_data=f"nomer:{order_id}")])
         if not self.app_url and delivery["state"] != "arrived":
             rows.append([InlineKeyboardButton("✅ Жетип келдим", callback_data=f"darrive:{order_id}")])
         rows.extend(verification_buttons(delivery,order_id))
@@ -115,7 +115,7 @@ class DeliveryService:
             return []
         rows = []
         if _chat_open(delivery):
-            rows.append([InlineKeyboardButton("💬 Пайдаланыўшыға жазыў", callback_data=f"chat:{order['id']}")])
+            rows.append([InlineKeyboardButton("📞 Nomer", callback_data=f"nomer:{order['id']}")])
         if not self.app_url and delivery["state"] != "arrived":
             rows.append([InlineKeyboardButton("✅ Жетип келдим", callback_data=f"darrive:{order['id']}")])
         return rows
@@ -260,6 +260,19 @@ class DeliveryService:
     async def callback(self, update, context):
         query = update.callback_query
         data = query.data or ""
+        if data.startswith('nomer:'):
+            raw = data[6:]
+            uid = query.from_user.id
+            if not (_private(update) and raw.isdigit() and self.store.has_role(uid, "courier")):
+                await query.answer("Бул түйме сизге тийисли емес.", show_alert=True)
+                return True
+            from telephony import get_proxy_call_info
+            info = get_proxy_call_info(int(raw), uid)
+            if info["configured"]:
+                await query.answer(f"📞 Анонимный номер:\n{info['proxy_number']}", show_alert=True)
+            else:
+                await query.answer("Виртуал телефон провайдери қосылмаған. Админнен сораң.", show_alert=True)
+            return True
         if data.startswith('claim:'):
             raw=data[6:]
             if raw.isdigit():
@@ -700,9 +713,10 @@ class DeliveryService:
                 except TelegramError:
                     LOG.warning("Receipt delivery to assigned courier failed for order %s",order_id)
         if kind == "assigned_customer":
+            courier_phone = f"\n📱 {delivery['courier_phone']}" if delivery["courier_phone"] else ""
             text = (f"🚚 Буйыртпа #{order_id}: жеткериў басланды!\n"
-                    f"Жеткериўши: {delivery['courier_name'] or delivery['courier_id']}. Жеткериўши жанлы локация жиберсе, оның жүриси усы чатта картада көринеди. "
-                    "Байланысыў ушын төмендеги түймени басың.")
+                    f"Жеткериўши: {delivery['courier_name'] or delivery['courier_id']}.{courier_phone}\n"
+                    "Жеткериўши жанлы локация жиберсе, оның жүриси усы чатта картада көринеди.")
             keyboard = self.chat_keyboard(order_id)
         elif kind == "assigned_courier":
             address = f"📍 Мәнзил: {delivery['delivery_address']}\n" if delivery["delivery_address"] else ""
@@ -718,15 +732,8 @@ class DeliveryService:
                 )
             if self.app_url:
                 arrival_help = "Жетип келгенде Mini App-та белгилең."
-            from telephony import get_proxy_call_info
-            proxy = get_proxy_call_info(order_id, delivery["courier_id"])
-            contact_line = (
-                f"📞 Байланыс: {proxy['proxy_number']}\n"
-                if proxy["configured"]
-                else "📞 Байланыс: сәўбет арқалы (/suhbat)\n"
-            )
             text = (f"🚚 Буйыртпа #{order_id}: жеткериў басланды.\n"
-                    f"👤 {delivery['customer_name']}\n{contact_line}"
+                    f"👤 {delivery['customer_name']}\n📱 Nomer\n"
                     + (f"{delivery['liters']} литр\n" if delivery["liters"] else "")
                     + (water_label(delivery["water_option"]) + "\n" if delivery["water_option"] else "")
                     + "Төлем: " + payment_text(delivery) + "\n" + address + "\n" + LIVE_HELP
@@ -753,14 +760,13 @@ class DeliveryService:
                                             *verification_buttons(delivery,order_id), *self.chat_keyboard(order_id).inline_keyboard])
         if kind.startswith("assigned_"):
             selected = self.store.chat_order(event["recipient_id"])
-            if selected and selected["order_id"] == order_id and (
-                kind == "assigned_courier" or not self.store.draft(event["recipient_id"])
-            ):
+            if selected and selected["order_id"] == order_id and kind == "assigned_customer" and not self.store.draft(event["recipient_id"]):
                 text += f"\n💬 #{order_id} сәўбети ашық. Усы чатқа жазың. Шығыў: /suhbatni_yopish."
         recipient = self.store.user(event["recipient_id"])
         if recipient and recipient["language"] == "ru" and kind.endswith("_customer"):
             if kind == "assigned_customer":
-                text = f"🚚 Заказ №{order_id} в пути. Курьер: {delivery['courier_name'] or delivery['courier_id']}. Его геопозиция появится в чате, когда он начнёт трансляцию."
+                courier_phone = f"\n📱 {delivery['courier_phone']}" if delivery["courier_phone"] else ""
+                text = f"🚚 Заказ №{order_id} в пути. Курьер: {delivery['courier_name'] or delivery['courier_id']}.{courier_phone}\nЕго геопозиция появится в чате, когда он начнёт трансляцию."
             else:
                 text = f"✅ Курьер прибыл по заказу №{order_id}. Чат с ним доступен ещё один час."
             keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("Написать курьеру", callback_data=f"chat:{order_id}")]])

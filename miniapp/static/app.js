@@ -117,7 +117,7 @@ if(state.role==='admin'){
  return assign+cancel;
 }
 
-if(state.role==='courier'){const skip=['pending','accepted'].includes(o.state)?`<button class="secondary" data-order="${o.id}" data-do="skip" data-mutate>${tr("Өткизип жибериў")}</button>`:'';const next={pending:['accept',tr('Қабыл етиў')],accepted:['accept',tr('Қабыл етиў')],assigned:['depart',tr("Жолға шығыў")],en_route:['arrive',tr("Мәнзилге жеттим")],arrived:['deliver',tr("Суўды тапсырдым")]}[o.state];const callBtn=o.proxy_call?.configured&&o.proxy_call?.call_url?`<a class="secondary" href="${esc(o.proxy_call.call_url)}">${icon("phone")}${tr("Қоңыраў")}</a>`:'';return `${next?`<button class="primary" data-order="${o.id}" data-do="${next[0]}" data-mutate>${next[1]}</button>`:''}${skip}${o.courier_id===state.user.id||o.nominee===state.user.id?cancel:''}${callBtn}${o.latitude!=null||o.delivery_address?mapLink(o):''}${o.state==="en_route"&&!liveSharing(o)?livePrompt():''}`}
+if(state.role==='courier'){const skip=['pending','accepted'].includes(o.state)?`<button class="secondary" data-order="${o.id}" data-do="skip" data-mutate>${tr("Өткизип жибериў")}</button>`:'';const next={pending:['accept',tr('Қабыл етиў')],accepted:['accept',tr('Қабыл етиў')],assigned:['depart',tr("Жолға шығыў")],en_route:['arrive',tr("Мәнзилге жеттим")],arrived:['deliver',tr("Суўды тапсырдым")]}[o.state];const nomerBtn=`<button type="button" class="secondary" data-nomer="${o.id}">${icon("phone")}Nomer</button>`;return `${next?`<button class="primary" data-order="${o.id}" data-do="${next[0]}" data-mutate>${next[1]}</button>`:''}${skip}${o.courier_id===state.user.id||o.nominee===state.user.id?cancel:''}${o.courier_id===state.user.id?nomerBtn:''}${o.latitude!=null||o.delivery_address?mapLink(o):''}${o.state==="en_route"&&!liveSharing(o)?livePrompt():''}`}
 return cancel}
 function paymentButton(o){return o.payment_method==='card'&&!o.payment_verified_by?`<button class="secondary" data-order="${o.id}" data-do="payment" data-mutate>${tr("Төлемди тастыйықлаў")}</button>`:''}
 function distanceKm(o,c){
@@ -177,7 +177,7 @@ function detailPage(){
 const o=state.orders.find(o=>o.id===state.detail);
 if(!o)return empty(tr("Буйыртпа табылмады"),tr("Дизимди жаңалап көриңиз."));
 const current=stateOrder.indexOf(o.state),times=[o.created_at,o.accepted_at,o.assigned_at,null,o.arrived_at,o.delivered_at];
-const lines=[[tr("Қарыйдар"),o.full_name],...(state.role==='courier'?[]:[[tr("Телефон"),o.phone]]),[tr("Мәнзил"),o.delivery_address],[tr("Ўақыт"),tr(state.slots[o.slot]||o.slot||'Ҳәзир')],[tr("Курьер"),o.courier_name||tr("Ҳәзирше белгиленбеген")],[tr("Төлем"),o.payment_method==='card'?(o.payment_verified_by?tr("Карта · тастыйықланды"):tr("Карта · тастыйықлаў күтилип атыр")):tr("Нақ пул")]];
+const lines=[[tr("Қарыйдар"),o.full_name],...(state.role==='courier'?[['Nomer','• • •']]:[[tr("Телефон"),o.phone]]),[tr("Мәнзил"),o.delivery_address],[tr("Ўақыт"),tr(state.slots[o.slot]||o.slot||'Ҳәзир')],[tr("Курьер"),o.courier_name||tr("Ҳәзирше белгиленбеген")],...(state.role==='customer'&&o.courier_phone?[[tr("Телефон"),o.courier_phone]]:[]),[tr("Төлем"),o.payment_method==='card'?(o.payment_verified_by?tr("Карта · тастыйықланды"):tr("Карта · тастыйықлаў күтилип атыр")):tr("Нақ пул")]];
 if(o.total_bottles) lines.push([tr("Баклашка саны"),o.total_bottles],[tr("Жаңа ыдыс саны"),o.bottle_count]);
 return `${heading(tr("Буйыртпа #")+o.id,tr("Жеткизиў барысын усы жерден бақлаңыз."))}<div class="checkout-grid"><div class="card"><div class="order-head"><h3>${tr("Буйыртпа жағдайы")}</h3><span class="badge ${o.state}">${stateNames[o.state]}</span></div><div class="timeline">${o.reason?`<strong>${stateNames.cancelled}</strong>`:stateOrder.map((key,i)=>`<div class="timeline-item ${i<=current?'done':''} ${i===current?'current':''}" ${i===current?'aria-current="step"':''}><span class="point"></span><div><strong>${stateNames[key]}</strong><p>${times[i]?date(times[i]):i<=current?tr("Тастыйықланды"):tr("Күтилмекте")}</p></div></div>`).join('')}</div></div><div class="card"><div class="summary-product">${bottle()}<div><h3>${esc(o.liters)} ${tr("литр")}</h3><p class="sub">${esc(o.handled_count==null?tr(o.water_option):bottleDescription(o.handled_count,o.bottle_count-o.handled_count))}</p></div></div>${state.role==='customer'&&o.courier_id?customerTrackingMap(o):''}${lines.map(([k,v])=>`<div class="summary-line"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}${o.water_cost!==null?`<div class="summary-line"><span>${tr("Жәми сумма")}</span><strong>${money(o.water_cost+o.bottle_cost)}</strong></div>`:''}${o.pumps?`<p>🎁 ${tr("Помпа")} × ${o.pumps}</p>`:''}${o.reason?`<p>${tr("Бийкар етиў себеби")}: ${esc(o.reason)}</p>`:''}${state.role==='customer'&&o.payment_method==='card'&&o.state!=='cancelled'?cardDetails()+(o.payment_verified_by?'':`<p>${tr("Чекти ботқа жибериң. Сүўрет астына жазың")} <strong>#${o.id}</strong></p><button class="secondary" data-action="close">${tr("Артқа")}</button>`):''}${state.role==='admin'?dispatchMap(o):''}<div class="order-actions">${state.role==='customer'?`<button class="secondary" data-repeat="${o.id}">${icon('refresh')}${tr("Қайта буйыртыў")}</button>${actions(o)}`:state.role==='admin'?`<a class="secondary" href="tel:${esc(o.phone)}">${icon('phone')}${tr("Қоңыраў")}</a>${actions(o)}`:actions(o)}</div></div></div>`
 }
@@ -207,6 +207,12 @@ if(b.dataset.step){
     const field=document.getElementById(b.dataset.field);
     field.value=Math.min(Number(field.max),Math.max(Number(field.min),Math.trunc(Number(field.value))+Number(b.dataset.step)));
     field.dispatchEvent(new Event('input',{bubbles:true}));return;
+}
+if(b.dataset.nomer){
+    const o=state.orders.find(x=>x.id===Number(b.dataset.nomer));
+    if(o?.proxy_call?.configured&&o.proxy_call.proxy_number) toast('📞 '+o.proxy_call.proxy_number);
+    else toast('Виртуал телефон провайдери қосылмаған.');
+    return;
 }
 if(b.dataset.reactivateCourier){
     const cid=Number(b.dataset.reactivateCourier);

@@ -223,7 +223,7 @@ def order_text(order, notice_status=None, show_phone: bool = True):
     if show_phone:
         lines.append(f"📱 Телефон: <code>{escape(order['phone'])}</code>")
     else:
-        lines.append("📱 Телефон: <i>(жасырылған · сәўбет арқалы байланысың)</i>")
+        lines.append("📱 Nomer")
     if order["liters"]:
         lines.append(f"💧 {order['liters']} литр")
     lines.append("Төлем: " + payment_text(order))

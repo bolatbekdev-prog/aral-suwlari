@@ -251,7 +251,7 @@ class MiniApp:
             limit_clause = 'LIMIT 100' if view == 'customer' else ''
             rows = s.db.execute(f'''SELECT o.*, d.courier_id,d.state AS delivery_state,d.assigned_at,d.arrived_at,
                 d.live_until,d.tracking_stopped,d.latitude AS courier_latitude,d.longitude AS courier_longitude,d.updated_at AS courier_updated_at,
-                h.done AS delivered_at,u.full_name AS courier_name,i.item_liters,i.item_quantity,i.total_bottles,i.handled_count,
+                h.done AS delivered_at,u.full_name AS courier_name,u.phone AS courier_phone,i.item_liters,i.item_quantity,i.total_bottles,i.handled_count,
                 n.courier AS nominee,c.reason,p.bottle_count,p.water_cost,p.bottle_cost,CASE WHEN c.order_id IS NOT NULL THEN 0 WHEN h.done IS NOT NULL THEN COALESCE(a.quantity,0)
                 WHEN p.bottle_count>0 THEN (p.bottle_count+(COALESCE((
                     SELECT SUM(pp.bottle_count) FROM orders prev JOIN handoffs hh ON hh.order_id=prev.id
@@ -373,7 +373,7 @@ class MiniApp:
     @staticmethod
     def public_order(row):
         state='cancelled' if row['reason'] else 'delivered' if row['delivered_at'] else row['delivery_state'] or row['status']
-        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','total_bottles','handled_count','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','live_until','tracking_stopped','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
+        return {key:row[key] for key in ('nominee','reason','water_cost','bottle_cost','bottle_count','pumps','id','full_name','phone','latitude','longitude','delivery_address','liters','item_liters','item_quantity','total_bottles','handled_count','water_option','slot','payment_method','payment_verified_by','created_at','accepted_at','assigned_at','arrived_at','delivered_at','courier_id','courier_name','courier_phone','live_until','tracking_stopped','courier_latitude','courier_longitude','courier_updated_at')} | {'state':state}
 
 class ThreadServer(ThreadingMixIn, WSGIServer): daemon_threads=True
 class QuietHandler(WSGIRequestHandler):
