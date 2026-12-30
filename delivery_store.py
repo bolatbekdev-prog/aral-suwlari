@@ -148,6 +148,9 @@ class DeliveryStore(RouteStore):
         with self.db:
             return bool(self.db.execute("DELETE FROM pending_couriers WHERE phone_tail=?", (parsed[0],)).rowcount)
 
+    def has_pending_couriers(self) -> bool:
+        return self.db.execute("SELECT 1 FROM pending_couriers LIMIT 1").fetchone() is not None
+
     def activate_pending_courier(self, user_id: int, raw_phone: str) -> bool:
         parsed = self.normalize_phone_tail(raw_phone)
         if not parsed:

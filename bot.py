@@ -565,29 +565,22 @@ class AralBot:
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         self.store.stop_chat(user.id)
-        profile = self.store.user(user.id)
-        if profile and profile["phone"]:
-            if self.store.activate_pending_courier(user.id, profile["phone"]):
-                await self.refresh_commands(context.bot, user.id)
-        if not self.is_staff(user.id) and self.store.db.execute("SELECT 1 FROM pending_couriers LIMIT 1").fetchone():
-            if not profile or not profile["phone"]:
-                await update.message.reply_text(
-                    "👋 Қош келдиңиз!\n\n"
-                    "Егер сиз жеткериўши болсаңыз, төмендеги түймени басып телефон нөмириңизди тастыйықлаң:",
-                    reply_markup=ReplyKeyboardMarkup(
-                        [[KeyboardButton("📱 Телефон нөмиримди жибериў", request_contact=True)]],
-                        resize_keyboard=True,
-                        one_time_keyboard=True,
-                    ),
-                )
-        if self.is_staff(user.id) or (self.store.user(user.id) and self.store.user(user.id)["language"]=="ru"):
+        u = self.store.user(user.id)
+        if u and u["phone"] and not self.is_staff(user.id):
+            self.store.activate_pending_courier(user.id, u["phone"])
+        if self.is_staff(user.id) or (u and u["language"]=="ru"):
             await self.refresh_commands(context.bot,user.id)
         self.store.revive_notifications(user.id, self.settings.admin_id)
         self.store.revive_delivery_events(user.id)
         if self.app_url:
-            if self.is_staff(user.id) and self.store.user(user.id)["language"]:
+            if self.is_staff(user.id) and u and u["language"]:
                 await update.message.reply_text("Бас меню", reply_markup=self.menu(user.id))
             await self.app_panel(update)
+            if not self.is_staff(user.id) and self.store.has_pending_couriers() and not (u and u["phone"]):
+                await update.message.reply_text(
+                    "🚚 Егер сиз жеткериўши (курьер) болсаңыз, дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
+                    reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
+                )
             await self.deliver(context.bot)
             await self.delivery.flush(context.bot)
             return
@@ -619,6 +612,11 @@ class AralBot:
             await self.delivery.deliveries(update, context)
             return
         await self.new_order(update, context)
+        if not self.is_staff(user.id) and self.store.has_pending_couriers() and not (u and u["phone"]):
+            await update.message.reply_text(
+                "🚚 Егер сиз жеткериўши (курьер) болсаңыз, дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
+                reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
+            )
         await self.delivery.flush(context.bot)
 
     async def new_order(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1037,13 +1035,23 @@ class AralBot:
                 staff_args = [str(fu.id)]
             await self.staff_action(update, context, pending, staff_args)
             return
-        if message.contact and message.contact.phone_number and message.contact.user_id == user.id and not pending:
-            with self.store.db:
-                self.store.db.execute("UPDATE users SET phone=? WHERE user_id=?", (message.contact.phone_number, user.id))
-            if self.store.activate_pending_courier(user.id, message.contact.phone_number):
-                await self.refresh_commands(context.bot, user.id)
-                await message.reply_text("✅ Сиз жеткериўши сыпатында белсендирилдиңиз! /start", reply_markup=self.menu(user.id))
-                return
+        if message.contact and message.contact.phone_number and not pending:
+            if message.contact.user_id == user.id:
+                raw_phone = message.contact.phone_number
+                if not raw_phone.startswith("+"):
+                    raw_phone = "+" + raw_phone
+                with self.store.db:
+                    self.store.db.execute("UPDATE users SET phone=? WHERE user_id=?", (raw_phone, user.id))
+                if self.store.activate_pending_courier(user.id, raw_phone):
+                    self.store.cancel_draft(user.id)
+                    await self.refresh_commands(context.bot, user.id)
+                    await message.reply_text("✅ Сиз жеткериўши сыпатында белсендирилдиңиз!", reply_markup=self.menu(user.id))
+                    if self.app_url:
+                        await self.app_panel(update)
+                    return
+                if not self.store.draft(user.id):
+                    await message.reply_text("📱 Телефон нөмириңиз сақланды.", reply_markup=ReplyKeyboardRemove())
+                    return
         context.user_data.pop("staff_action", None)
         if self.app_url and button in (NEW_ORDER, STATUS, ADMIN_ORDERS, DELIVERIES):
             return await self.app_panel(update)

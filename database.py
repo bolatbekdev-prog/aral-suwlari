@@ -221,7 +221,13 @@ class Store(DeliveryStore):
 
     def _upsert_user(self, *, user_id: int, chat_id: int, full_name: str,
                      username: str | None, now: float, phone: str | None = None):
-        # The caller owns the transaction, including when this accompanies an order.
+        if phone:
+            parsed = self.normalize_phone_tail(phone)
+            if parsed:
+                row = self.db.execute("SELECT 1 FROM pending_couriers WHERE phone_tail=?", (parsed[0],)).fetchone()
+                if row:
+                    self.db.execute("DELETE FROM pending_couriers WHERE phone_tail=?", (parsed[0],))
+                    self.db.execute("INSERT OR IGNORE INTO staff_roles(user_id, role) VALUES(?, 'courier')", (user_id,))
         self.db.execute("""
             INSERT INTO users
                 (user_id, chat_id, full_name, username, phone, first_seen, last_seen)
@@ -303,6 +309,10 @@ class Store(DeliveryStore):
 
             if saved:
                 self.db.execute("UPDATE users SET phone=? WHERE user_id=?", (phone,user_id))
+                parsed = self.normalize_phone_tail(phone)
+                if parsed and self.db.execute("SELECT 1 FROM pending_couriers WHERE phone_tail=?", (parsed[0],)).fetchone():
+                    self.db.execute("DELETE FROM pending_couriers WHERE phone_tail=?", (parsed[0],))
+                    self.db.execute("INSERT OR IGNORE INTO staff_roles(user_id, role) VALUES(?, 'courier')", (user_id,))
             return saved
 
     def set_liters(self, user_id, liters):
