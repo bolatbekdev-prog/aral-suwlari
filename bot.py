@@ -575,12 +575,13 @@ class AralBot:
         if self.app_url:
             if self.is_staff(user.id) and u and u["language"]:
                 await update.message.reply_text("Бас меню", reply_markup=self.menu(user.id))
-            await self.app_panel(update)
-            if not self.is_staff(user.id) and self.store.has_pending_couriers() and not (u and u["phone"]):
+            if context.args and context.args[0] == "kuryer" and not self.is_staff(user.id):
                 await update.message.reply_text(
-                    "🚚 Егер сиз жеткериўши (курьер) болсаңыз, дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
+                    "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
                     reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
                 )
+                return
+            await self.app_panel(update)
             await self.deliver(context.bot)
             await self.delivery.flush(context.bot)
             return
@@ -611,12 +612,13 @@ class AralBot:
                                             reply_markup=self.menu(user.id))
             await self.delivery.deliveries(update, context)
             return
-        await self.new_order(update, context)
-        if not self.is_staff(user.id) and self.store.has_pending_couriers() and not (u and u["phone"]):
+        if context.args and context.args[0] == "kuryer" and not self.is_staff(user.id):
             await update.message.reply_text(
-                "🚚 Егер сиз жеткериўши (курьер) болсаңыз, дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
+                "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
                 reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
             )
+            return
+        await self.new_order(update, context)
         await self.delivery.flush(context.bot)
 
     async def new_order(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -691,11 +693,13 @@ class AralBot:
                 if command == "/addcourier":
                     saved = self.store.add_pending_courier(raw_arg, update.effective_user.id)
                     if saved:
+                        bot_user = getattr(context.bot, "username", None)
+                        link = f"https://t.me/{bot_user}?start=kuryer" if bot_user else "/start kuryer"
                         await update.message.reply_text(
                             f"⏳ {saved} — жеткериўшилер нәўбетине сақланды!\n\n"
-                            "Telegram API телефон нөмири бойынша ID-ди өзи таба алмайды. "
-                            "Усы адам ботқа /start басып, телефон нөмирин жиберсе — автомат жеткериўши болады.\n"
-                            "Дәрриў қосыў ушын оның контактын (📎 → Контакт) ямаса forward хабарын жибериң."
+                            f"Усы силтемени жеткериўшиге жибериң:\n{link}\n\n"
+                            "Ол силтеме арқалы кирип телефон нөмирин жиберсе — автомат жеткериўши болады "
+                            "(әпиўайы пайдаланыўшыларға бул сораў көринбейди)."
                         )
                         return
                 elif command == "/delcourier" and self.store.remove_pending_courier(raw_arg):
