@@ -238,12 +238,11 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         second = await self.make_order()
         await self.callback(f"accept:{second['id']}")
         await self.callback(f"assign:{second['id']}:{courier}")
-        self.assertIsNone(self.store.delivery(second["id"]))
+        self.assertEqual(self.store.delivery(second["id"])["courier_id"], courier)
         await self.callback(f"dconfirm:{number}", user_id=dispatcher, chat_id=dispatcher)
         self.assertNotEqual(self.store.delivery(number)["state"], "arrived")
         await self.callback(f"dconfirm:{number}", user_id=courier, chat_id=courier)
         self.assertTrue(self.sent_to(CUSTOMER, "орнына жетип келди"))
-        await harness.confirm(self,second["id"],courier)
         self.assertEqual(self.store.active_delivery(courier)["order_id"], second["id"])
 
     async def test_admin_added_after_order_receives_open_order_card(self):

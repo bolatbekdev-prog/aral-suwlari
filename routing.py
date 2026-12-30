@@ -58,10 +58,6 @@ class RouteStore:
                 PRIMARY KEY(uid,scope,period));
             DROP INDEX IF EXISTS deliveries_active_courier;
             DROP TRIGGER IF EXISTS single_stop_without_load;
-            CREATE TRIGGER single_stop_without_load BEFORE INSERT ON deliveries
-            WHEN NOT EXISTS (SELECT 1 FROM loads WHERE uid=NEW.courier_id)
-                AND EXISTS (SELECT 1 FROM deliveries WHERE courier_id=NEW.courier_id AND state!='arrived' AND order_id NOT IN (SELECT order_id FROM order_cancellations))
-            BEGIN SELECT RAISE(ABORT,'Active single-order delivery'); END;
             CREATE INDEX IF NOT EXISTS courier_stops ON deliveries(courier_id,state);
         """)
 

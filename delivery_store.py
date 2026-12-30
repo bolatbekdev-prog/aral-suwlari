@@ -343,10 +343,7 @@ class DeliveryStore(RouteStore):
                     SELECT id, ?, ? FROM active_orders
                     WHERE NOT EXISTS(SELECT 1 FROM order_nominees n WHERE n.order_id=active_orders.id AND n.courier!=?) AND id=? AND status='accepted' AND user_id!=?
                       AND NOT EXISTS (SELECT 1 FROM deliveries WHERE order_id=?)
-                      AND (EXISTS (SELECT 1 FROM loads WHERE uid=? AND available_ml>=?) OR NOT EXISTS (
-                          SELECT 1 FROM deliveries WHERE courier_id=? AND state!='arrived' AND order_id NOT IN (SELECT order_id FROM order_cancellations)
-                      ))
-                """, (courier_id, time.time(), courier_id, order_id, courier_id, order_id, courier_id, route_ml, courier_id))
+                """, (courier_id, time.time(), courier_id, order_id, courier_id, order_id))
                 if cursor.rowcount != 1:
                     raise sqlite3.IntegrityError("Unavailable delivery")
                 if route_ml is not None and self.db.execute("SELECT 1 FROM loads WHERE uid=?", (courier_id,)).fetchone():

@@ -594,7 +594,8 @@ class DeliveryService:
         live_until = message.date.timestamp() + period
         if period <= 0 or live_until <= now:
             if source_id == message.message_id:
-                self.store.stop_tracking(delivery["order_id"], update.update_id)
+                for stop in self.store.route(update.effective_user.id):
+                    self.store.stop_tracking(stop["id"], update.update_id)
                 await self.flush(context.bot)
             elif update.message:
                 await message.reply_text("Бул әпиўайы локация; жанлы локацияны қосың.\n" + LIVE_HELP)
@@ -605,22 +606,33 @@ class DeliveryService:
         accuracy = location.horizontal_accuracy
         if accuracy is not None and (not math.isfinite(accuracy) or not 0 <= accuracy <= 1500):
             return True
-        if not self.store.record_location(
-            delivery["order_id"], update.effective_user.id,
-            latitude=location.latitude, longitude=location.longitude, accuracy=accuracy,
-            updated_at=updated_at, source_message_id=message.message_id,
-            live_until=live_until, update_id=update.update_id,
-        ):
+        uid = update.effective_user.id
+        stops = self.store.route(uid)
+        any_recorded = False
+        for stop in stops:
+            recorded = self.store.record_location(
+                stop["id"], uid,
+                latitude=location.latitude, longitude=location.longitude, accuracy=accuracy,
+                updated_at=updated_at, source_message_id=message.message_id,
+                live_until=live_until, update_id=update.update_id,
+            )
+            if not recorded:
+                continue
+            any_recorded = True
+            stop_delivery = self.store.delivery(stop["id"])
+            if (stop_delivery and _has_target_coordinates(stop_delivery)
+                    and self.present_for_arrival(self.store.order(stop["id"]))
+                    and accuracy is not None and accuracy <= MAX_ARRIVAL_ACCURACY
+                    and distance_meters(location.latitude, location.longitude,
+                                        stop_delivery["target_latitude"], stop_delivery["target_longitude"]) <= ARRIVAL_RADIUS_METERS):
+                self.store.mark_arrived(stop["id"], uid)
+        if not any_recorded:
             return True
-        if (_has_target_coordinates(delivery) and self.present_for_arrival(self.store.order(delivery["order_id"]))
-                and accuracy is not None and accuracy <= MAX_ARRIVAL_ACCURACY
-                and distance_meters(location.latitude, location.longitude,
-                                    delivery["target_latitude"], delivery["target_longitude"]) <= ARRIVAL_RADIUS_METERS):
-            self.store.mark_arrived(delivery["order_id"], update.effective_user.id)
-        elif update.message:
+        if update.message:
+            ids = ", ".join(f"#{s['id']}" for s in stops)
             await message.reply_text(
-                f"📍 Буйыртпа #{delivery['order_id']}: жанлы локация қабыл етилди. "
-                "Ол тек усы буйыртпаның пайдаланыўшысына көрсетиледи.",
+                f"📍 Буйыртпа {ids}: жанлы локация қабыл етилди. "
+                "Ол буйыртпа берген пайдаланыўшыларға автомат көрсетиледи.",
                 reply_markup=self.trip_keyboard(self.store.delivery(delivery["order_id"])),
             )
         await self.flush(context.bot)

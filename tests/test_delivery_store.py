@@ -71,7 +71,7 @@ class DeliveryStoreTests(unittest.TestCase):
         self.assertTrue(self.store.assign_delivery(first, ADMIN))
         self.assertFalse(self.store.assign_delivery(first, ADMIN))
         self.assertFalse(self.store.assign_delivery(first, OTHER))
-        self.assertFalse(self.store.assign_delivery(second, ADMIN))
+        self.assertTrue(self.store.assign_delivery(second, ADMIN))
         self.assertEqual(self.store.active_delivery(ADMIN)["order_id"], first)
         with self.assertRaises(sqlite3.IntegrityError):
             with self.store.db:
@@ -82,7 +82,7 @@ class DeliveryStoreTests(unittest.TestCase):
         self.assertFalse(self.store.mark_arrived(first, OTHER))
         self.assertTrue(self.store.mark_arrived(first, ADMIN))
         self.assertFalse(self.store.mark_arrived(first, ADMIN))
-        self.assertTrue(self.store.assign_delivery(second, ADMIN))
+        self.assertFalse(self.store.assign_delivery(second, ADMIN))
         self.assertEqual(self.store.order(first)["status"], "accepted")
         self.assertEqual(len([event for event in self.store.delivery_events_due()
                               if event["order_id"] == first]), 4)
