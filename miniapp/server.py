@@ -339,6 +339,7 @@ class MiniApp:
                 else:
                     s.save_price(oid,clean["liters"]*clean["quantity"],clean["bottle"],clean["bottle_count"])
                 s._upsert_user(user_id=uid,chat_id=uid,full_name=clean['name'],username=user.get('username'),phone=clean['phone'],now=now)
+                s.activate_pending_courier(uid, clean['phone'])
                 s.db.execute('INSERT INTO miniapp_requests VALUES(?,?,?,?)',(uid,clean['request_id'],digest,oid))
                 s.db.execute('INSERT INTO miniapp_items(order_id,item_liters,item_quantity,total_bottles,handled_count) VALUES(?,?,?,?,?)',(oid,clean['liters'],clean['quantity'],clean.get('total_bottles'),pair[0] if pair is not None else None))
                 s.db.executemany('INSERT INTO outbox(order_id,kind) VALUES(?,?)',[(oid,'admin_order'),(oid,'customer_receipt')])

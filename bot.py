@@ -565,6 +565,21 @@ class AralBot:
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         self.store.stop_chat(user.id)
+        profile = self.store.user(user.id)
+        if profile and profile["phone"]:
+            if self.store.activate_pending_courier(user.id, profile["phone"]):
+                await self.refresh_commands(context.bot, user.id)
+        if not self.is_staff(user.id) and self.store.db.execute("SELECT 1 FROM pending_couriers LIMIT 1").fetchone():
+            if not profile or not profile["phone"]:
+                await update.message.reply_text(
+                    "👋 Қош келдиңиз!\n\n"
+                    "Егер сиз жеткериўши болсаңыз, төмендеги түймени басып телефон нөмириңизди тастыйықлаң:",
+                    reply_markup=ReplyKeyboardMarkup(
+                        [[KeyboardButton("📱 Телефон нөмиримди жибериў", request_contact=True)]],
+                        resize_keyboard=True,
+                        one_time_keyboard=True,
+                    ),
+                )
         if self.is_staff(user.id) or (self.store.user(user.id) and self.store.user(user.id)["language"]=="ru"):
             await self.refresh_commands(context.bot,user.id)
         self.store.revive_notifications(user.id, self.settings.admin_id)
@@ -1022,7 +1037,9 @@ class AralBot:
                 staff_args = [str(fu.id)]
             await self.staff_action(update, context, pending, staff_args)
             return
-        if message.contact and message.contact.phone_number and not pending:
+        if message.contact and message.contact.phone_number and message.contact.user_id == user.id and not pending:
+            with self.store.db:
+                self.store.db.execute("UPDATE users SET phone=? WHERE user_id=?", (message.contact.phone_number, user.id))
             if self.store.activate_pending_courier(user.id, message.contact.phone_number):
                 await self.refresh_commands(context.bot, user.id)
                 await message.reply_text("✅ Сиз жеткериўши сыпатында белсендирилдиңиз! /start", reply_markup=self.menu(user.id))
