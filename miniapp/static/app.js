@@ -47,43 +47,43 @@ function stepper(field,value,label,max=50000){
 }
 function volumePicker(){
     const q=quote();
-    return `<div class="dual-picker-wrap">
-      <div class="dual-grid">
-        <section class="card dual-card ${q.own>0?'has-items':''}">
-          <div class="dual-badge">${icon('drop')}</div>
-          <h3>${locale==='ru'?'Своя тара':'Өз ыдысым бар'}</h3>
-          <p class="dual-price">20 ${tr('литр')} — <strong>${money(20*state.pricing.rate)}</strong></p>
-          ${stepper('own-bottles',q.own,locale==='ru'?'Своя тара':'Өз ыдысым')}
-          <div class="dual-sub" id="own-sub">${q.own*20} ${tr('литр')} · <strong>${money(q.ownCost)}</strong></div>
-        </section>
-        <section class="card dual-card ${q.newCount>0?'has-items':''}">
-          <div class="dual-badge">${icon('box')}</div>
-          <h3>${locale==='ru'?'Нужна новая бутыль':'Жаңа баклашка керек'}</h3>
-          <div class="new-bottle-row">
-            <img class="mini-bottle" src="/assets/with-handle.png" alt="">
-            <div class="new-bottle-info">
-              <strong>${tr('Тутқалы баклашка')}</strong>
-              <small>${money(state.pricing.bottles[1])}</small>
-            </div>
-            ${stepper('handled',q.handled,tr('Тутқалы баклашка'))}
-          </div>
-          <div class="new-bottle-row">
-            <img class="mini-bottle" src="/assets/without-handle.png" alt="">
-            <div class="new-bottle-info">
-              <strong>${tr('Тутқасыз баклашка')}</strong>
-              <small>${money(state.pricing.bottles[2])}</small>
-            </div>
-            ${stepper('plain',q.plain,tr('Тутқасыз баклашка'))}
-          </div>
-          <div class="dual-sub" id="new-sub">${q.newCount} ${tr('баклашка')} · <strong>${money(q.bottles)}</strong></div>
-        </section>
+    return `<div class="simple-order">
+      <div class="card simple-box ${q.own>0?'has-items':''}">
+        <div class="simple-head">
+          <strong>${tr('Өз ыдысым бар')}</strong>
+          <span>20 ${tr('литр')} = ${money(20*state.pricing.rate)}</span>
+        </div>
+        <div class="simple-row">
+          <span class="simple-icon">${icon('drop')}</span>
+          ${stepper('own-bottles',q.own,tr('Өз ыдысым бар'))}
+          <strong class="simple-sum" id="own-sub">${money(q.ownCost)}</strong>
+        </div>
       </div>
-      <div class="card live-summary">
-        <div class="summary-line"><span>${locale==='ru'?'Общий объём воды':'Улыўма суў көлеми'}</span><strong id="summary-liters">${q.liters} ${tr('литр')}</strong></div>
-        <div class="summary-line"><span>${tr('Баклашка саны')}</span><strong id="summary-bottles">${q.totalBottles}</strong></div>
-        <div class="summary-line"><span>${locale==='ru'?'Вода':'Суў'}</span><strong id="water-cost">${money(q.water)}</strong></div>
-        <div class="summary-line"><span>${locale==='ru'?'Новая тара':'Жаңа баклашка'}</span><strong id="bottle-cost">${money(q.bottles)}</strong></div>
-        <div class="summary-line total-line"><strong>${tr('Жәми')}</strong><strong id="price-preview" aria-live="polite">${money(q.total)}</strong></div>
+
+      <div class="card simple-box ${q.newCount>0?'has-items':''}">
+        <div class="simple-head">
+          <strong>${tr('Жаңа баклашка керек')}</strong>
+          <span id="new-sub">${q.newCount} ${tr('ыдыс')} · ${money(q.bottles)}</span>
+        </div>
+        <div class="simple-bottle-item">
+          <img class="mini-bottle" src="/assets/with-handle.png" alt="">
+          <div class="simple-label"><strong>${tr('Тутқалы')}</strong><small>${money(state.pricing.bottles[1])}</small></div>
+          ${stepper('handled',q.handled,tr('Тутқалы'))}
+        </div>
+        <div class="simple-bottle-item">
+          <img class="mini-bottle" src="/assets/without-handle.png" alt="">
+          <div class="simple-label"><strong>${tr('Тутқасыз')}</strong><small>${money(state.pricing.bottles[2])}</small></div>
+          ${stepper('plain',q.plain,tr('Тутқасыз'))}
+        </div>
+      </div>
+
+      <div class="card simple-total">
+        <div class="simple-total-meta">
+          <span id="summary-liters">${q.liters} ${tr('литр')}</span>
+          <span class="dot">•</span>
+          <span id="summary-bottles">${q.totalBottles} ${tr('ыдыс')}</span>
+        </div>
+        <strong id="price-preview" aria-live="polite">${money(q.total)}</strong>
         <small>${tr('Ҳәр 5 жаңа ыдысқа 1 помпа саўға')}</small>
       </div>
     </div>`;
@@ -172,7 +172,7 @@ function mapLink(o){
 function date(seconds){return new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Samarkand'}).format(new Date(seconds*1000))}
 function ordersPage(){let orders=state.orders.filter(o=>state.filter==='all'||(state.filter==='active'?!['delivered','cancelled'].includes(o.state):o.state===state.filter));if(state.search)orders=orders.filter(o=>(o.id+' '+o.full_name+' '+o.delivery_address).toLowerCase().includes(state.search.toLowerCase()));return `<div class="welcome"><div><div class="eyebrow">${state.role==='customer'?tr("Сиздиң буйыртпаларыңыз"):tr("Жумыс кеңислиги")}</div><h1>${state.role==='customer'?tr("Буйыртпаларым"):tr("Буйыртпалар")}</h1><p class="sub">${tr("Соңғы")} 100 ${tr("буйыртпа")} · ${tr("жағдайы автомат жаңаланады")}</p></div><button class="secondary" data-action="refresh">${icon('refresh')}${tr("Жаңалаў")}</button></div><div class="filters">${[['all',tr("Барлығы")],['active',tr("Белсенди")],['pending',tr("Жаңа")],['delivered',tr("Тапсырылды")]].map(([v,t])=>`<button class="filter ${state.filter===v?'active':''}" data-filter="${v}">${t}</button>`).join('')}</div>${state.role==='admin'?`<input class="search" id="order-search" type="search" placeholder="${tr("Буйыртпа")} №, ${tr("қарыйдар ямаса мәнзил")}" value="${esc(state.search)}">`:''}<div class="order-list orders-columns">${orders.length?orders.map(orderCard).join(''):empty(tr("Буйыртпа табылмады"),tr("Жаңа буйыртпа бергенде, оның жағдайы усы жерде көринеди."))}</div>`}
 function empty(title,subtitle){return `<div class="card empty"><span class="iconbox">${icon('box')}</span><h2>${title}</h2><p>${subtitle}</p><button class="primary" data-page="home">${tr("Бас бетке")}</button></div>`}
-function workspace(){const active=state.orders.filter(o=>!['delivered','cancelled'].includes(o.state));const pending=state.orders.filter(o=>o.state==='pending');const done=state.orders.filter(o=>o.state==='delivered');const st=state.stats;return `<section class="welcome"><div><div class="eyebrow">${state.role==='admin'?tr("АДМИН ПАНЕЛИ"):tr("КУРЬЕР КАБИНЕТИ")}</div><h1>${state.role==='admin'?tr("Бәршеси бақлаўда."):tr("Қолайлы жеткизиў.")}</h1><p class="sub">${state.role==='admin'?tr("Буйыртпаларды қабыл етиң ҳәм жеткизиўди басқарың."):tr("Сизге бириктирилген буйыртпалар ҳәм мәнзиллер.")}</p></div><div class="order-actions">${state.role==='courier'?`<button class="secondary" data-action="courier-reactivate">${icon('refresh')}${locale==='ru'?'Восстановить статус':'Қайта белсендириў'}</button>`:''}<button class="secondary" data-action="refresh" aria-label="${tr("Жаңалаў")}">${icon('refresh')}</button></div></section><div class="stats"><div class="stat"><span>${state.role==='admin'?tr("Жаңа буйыртпа"):tr("Белсенди жеткизиў")}</span><strong>${state.role==='admin'?pending.length:active.length}</strong><small>${tr("Ҳәзирги жағдай")}</small></div><div class="stat"><span>${tr("Жолда")}</span><strong>${state.orders.filter(o=>['assigned','en_route'].includes(o.state)).length}</strong><small>${tr("Жеткизиў барысы")}</small></div><div class="stat"><span>${tr("Тапсырылды")}</span><strong>${st?st.delivered_total:done.length}</strong><small>${st?`${st.delivered_today} ${locale==='ru'?'сегодня':'бүгин'} · ${st.liters_total} ${tr('литр')}`:`${tr("Соңғы")} 100 ${tr("буйыртпада")}`}</small></div></div><div class="section-heading"><h2>${state.role==='admin'?tr("Дыққат талап етеди"):tr("Мениң жеткизиўлерим")}</h2><button class="inline-button" data-page="orders">${tr("Барлығын көриў")}</button></div><div class="order-list orders-columns">${active.length?active.map(orderCard).join(''):empty(tr("Белсенди буйыртпа жоқ"),tr("Жаңа буйыртпалар келгенде усы жерде көринеди."))}</div>${state.role==='admin'?`<div class="section-heading"><h2>${tr("Жеткизиўшилер")}</h2><span>${state.couriers.length} ${tr("курьер")}</span></div><div class="contact-grid">${state.couriers.map(c=>`<div class="contact-link courier-row"><span class="iconbox">${icon('truck')}</span><div class="order-meta"><strong>${esc(c.name)}</strong><p class="sub">${c.phone?esc(c.phone)+' · ':''}ID ${c.user_id}</p><span class="badge ${c.status==='busy'?'assigned':'delivered'}">${c.status==='busy'?(locale==='ru'?'Занят':'Бәнт'):(locale==='ru'?'Свободен':'Бос')}</span></div><button type="button" class="secondary" data-reactivate-courier="${c.user_id}">${icon('refresh')}</button></div>`).join('')||`<p class="sub">${tr("Курьерди боттағы /kuryer_qoshish буйрығы менен қосыңыз.")}</p>`}</div><div class="section-heading"><h2>${locale==='ru'?'Платёжные карты (HUMO / VISA)':'Төлем карталары (HUMO / VISA)'}</h2></div><div class="card form-stack">${cardDetails()}<form id="card-admin-form" class="form-row"><select name="network"><option value="HUMO">HUMO</option><option value="VISA">VISA</option><option value="UZCARD">UZCARD</option></select><input name="number" placeholder="9860 0000 0000 0000" required maxlength="25"><input name="owner" placeholder="${locale==='ru'?'Владелец карты':'Карта ийеси'}" required maxlength="120"><button type="submit" class="primary">${locale==='ru'?'Сохранить карту':'Картаны сақлаў'}</button></form></div>`:''}`}
+function workspace(){const active=state.orders.filter(o=>!['delivered','cancelled'].includes(o.state));const pending=state.orders.filter(o=>o.state==='pending');const done=state.orders.filter(o=>o.state==='delivered');const st=state.stats;return `<section class="welcome"><div><div class="eyebrow">${state.role==='admin'?tr("АДМИН ПАНЕЛИ"):tr("КУРЬЕР КАБИНЕТИ")}</div><h1>${state.role==='admin'?tr("Бәршеси бақлаўда."):tr("Қолайлы жеткизиў.")}</h1><p class="sub">${state.role==='admin'?tr("Буйыртпаларды қабыл етиң ҳәм жеткизиўди басқарың."):tr("Сизге бириктирилген буйыртпалар ҳәм мәнзиллер.")}</p></div><div class="order-actions">${state.role==='courier'?`<button class="secondary" data-action="courier-reactivate">${icon('refresh')}${tr('Қайта белсендириў')}</button>`:''}<button class="secondary" data-action="refresh" aria-label="${tr("Жаңалаў")}">${icon('refresh')}</button></div></section><div class="stats"><div class="stat"><span>${state.role==='admin'?tr("Жаңа буйыртпа"):tr("Белсенди жеткизиў")}</span><strong>${state.role==='admin'?pending.length:active.length}</strong><small>${tr("Ҳәзирги жағдай")}</small></div><div class="stat"><span>${tr("Жолда")}</span><strong>${state.orders.filter(o=>['assigned','en_route'].includes(o.state)).length}</strong><small>${tr("Жеткизиў барысы")}</small></div><div class="stat"><span>${tr("Тапсырылды")}</span><strong>${st?st.delivered_total:done.length}</strong><small>${st?`${st.delivered_today} ${tr('бүгин')} · ${st.liters_total} ${tr('литр')}`:`${tr("Соңғы")} 100 ${tr("буйыртпада")}`}</small></div></div><div class="section-heading"><h2>${state.role==='admin'?tr("Дыққат талап етеди"):tr("Мениң жеткизиўлерим")}</h2><button class="inline-button" data-page="orders">${tr("Барлығын көриў")}</button></div><div class="order-list orders-columns">${active.length?active.map(orderCard).join(''):empty(tr("Белсенди буйыртпа жоқ"),tr("Жаңа буйыртпалар келгенде усы жерде көринеди."))}</div>${state.role==='admin'?`<div class="section-heading"><h2>${tr("Жеткизиўшилер")}</h2><span>${state.couriers.length} ${tr("курьер")}</span></div><div class="contact-grid">${state.couriers.map(c=>`<div class="contact-link courier-row"><span class="iconbox">${icon('truck')}</span><div class="order-meta"><strong>${esc(c.name)}</strong><p class="sub">${c.phone?esc(c.phone)+' · ':''}ID ${c.user_id}</p><span class="badge ${c.status==='busy'?'assigned':'delivered'}">${c.status==='busy'?tr('Бәнт'):tr('Бос')}</span></div><button type="button" class="secondary" data-reactivate-courier="${c.user_id}">${icon('refresh')}</button></div>`).join('')||`<p class="sub">${tr("Курьерди боттағы /kuryer_qoshish буйрығы менен қосыңыз.")}</p>`}</div><div class="section-heading"><h2>${tr('Төлем карталары (HUMO / VISA)')}</h2></div><div class="card form-stack">${cardDetails()}<form id="card-admin-form" class="form-row"><select name="network"><option value="HUMO">HUMO</option><option value="VISA">VISA</option><option value="UZCARD">UZCARD</option></select><input name="number" placeholder="9860 0000 0000 0000" required maxlength="25"><input name="owner" placeholder="${tr('Карта ийеси')}" required maxlength="120"><button type="submit" class="primary">${tr('Картаны сақлаў')}</button></form></div>`:''}`}
 function detailPage(){
 const o=state.orders.find(o=>o.id===state.detail);
 if(!o)return empty(tr("Буйыртпа табылмады"),tr("Дизимди жаңалап көриңиз."));
@@ -225,18 +225,16 @@ if(['own-bottles','handled','plain'].includes(e.target.id)){
     if(e.target.id==='own-bottles') state.ownCount=v;
     else state[e.target.id]=v;
     const q=quote();
-    const ownSub=$('#own-sub'); if(ownSub) ownSub.innerHTML=`${q.own*20} ${tr('литр')} · <strong>${money(q.ownCost)}</strong>`;
-    const newSub=$('#new-sub'); if(newSub) newSub.innerHTML=`${q.newCount} ${tr('баклашка')} · <strong>${money(q.bottles)}</strong>`;
+    const ownSub=$('#own-sub'); if(ownSub) ownSub.textContent=money(q.ownCost);
+    const newSub=$('#new-sub'); if(newSub) newSub.textContent=`${q.newCount} ${tr('ыдыс')} · ${money(q.bottles)}`;
     const sl=$('#summary-liters'); if(sl) sl.textContent=`${q.liters} ${tr('литр')}`;
-    const sb=$('#summary-bottles'); if(sb) sb.textContent=String(q.totalBottles);
-    const wc=$('#water-cost'); if(wc) wc.textContent=money(q.water);
-    const bc=$('#bottle-cost'); if(bc) bc.textContent=money(q.bottles);
+    const sb=$('#summary-bottles'); if(sb) sb.textContent=`${q.totalBottles} ${tr('ыдыс')}`;
     const pp=$('#price-preview'); if(pp) pp.textContent=money(q.total);
     state.requestId=crypto.randomUUID();return;
 }
 if(e.target.name&&Object.hasOwn(state.form,e.target.name)){if(e.target.name==='address'&&e.target.value.trim()){state.form.latitude=null;state.form.longitude=null;e.target.required=true;e.target.minLength=5}state.form[e.target.name]=e.target.name==='bottle'?Number(e.target.value):e.target.value;state.requestId=crypto.randomUUID()} });
 document.addEventListener('change',async e=>{if(e.target.name==='payment'){state.form.payment=e.target.value;render();return}if(e.target.id==='demo-role'){if(state.busy)return;state.role=e.target.value;state.orders=[];state.couriers=[];pagesVisited.length=0;state.page='home';state.filter='all';await mutate(identify)}if(e.target.id==='order-search'){state.search=e.target.value;render()}});
-document.addEventListener('submit',async e=>{if(e.target.id==='checkout-form'){e.preventDefault();if(e.target.reportValidity())navigate('review');return}if(e.target.id==='card-admin-form'){e.preventDefault();const fd=new FormData(e.target);await mutate(async()=>{const res=await api('/cards',{network:fd.get('network'),number:fd.get('number'),owner:fd.get('owner'),active:true});state.cards=res.cards;toast(locale==='ru'?'Карта сохранена.':'Карта сақланды.')})}});
+document.addEventListener('submit',async e=>{if(e.target.id==='checkout-form'){e.preventDefault();if(e.target.reportValidity())navigate('review');return}if(e.target.id==='card-admin-form'){e.preventDefault();const fd=new FormData(e.target);await mutate(async()=>{const res=await api('/cards',{network:fd.get('network'),number:fd.get('number'),owner:fd.get('owner'),active:true});state.cards=res.cards;toast(tr('Карта сақланды.'))})}});
 function locate(){
     if(!navigator.geolocation){toast("Локация қоллап-қуўатланбайды. Мәнзилди қол менен жазыңыз.");return}
     const previous=state.form.address;

@@ -208,34 +208,25 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 .quantity-controls input::-webkit-inner-spin-button{appearance:none}
 .quantity-row .water-line{grid-column:2 / -1;text-align:right}
 
-/* Side-by-side single-screen order picker */
-.dual-picker-wrap{display:grid;gap:14px;margin-bottom:18px}
-.dual-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
-.dual-card{display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid #8ec5e645;transition:border-color .18s,box-shadow .18s}
-.dual-card.has-items{border-color:#66e6bb;box-shadow:0 0 0 1px #66e6bb55,0 10px 28px #002a3844}
-.dual-badge{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:#74d9ff1f;border:1px solid #a1dcff44}
-.dual-card h3{font-size:18px;font-weight:700;line-height:1.25}
-.dual-price{font-size:14px;color:var(--muted)}
-.dual-price strong{color:var(--navy);font-size:16px}
-.dual-sub{margin-top:auto;padding-top:10px;border-top:1px solid var(--line);font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
-.new-bottle-row{display:grid;grid-template-columns:36px minmax(0,1fr);gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
-.new-bottle-row .compact-stepper{grid-column:1 / -1}
-.mini-bottle{width:36px;height:46px;object-fit:contain;border-radius:8px}
-.new-bottle-info strong{display:block;font-size:14px;line-height:1.2}
-.new-bottle-info small{font-size:12px;color:var(--muted)}
-.compact-stepper{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;align-items:center}
-.compact-stepper .secondary{min-height:44px;padding:0;font-size:22px}
-.compact-stepper input{margin:0;min-height:44px;padding:6px 2px;text-align:center;font-weight:700;font-size:18px;appearance:textfield}
-.live-summary{display:grid;gap:6px;padding:18px}
-.live-summary .summary-line{padding:8px 0}
-.live-summary .total-line{border-bottom:0;font-size:20px;padding-top:12px}
-.live-summary .total-line strong:last-child{color:var(--green);font-size:24px}
+/* Minimalist single-screen order picker */
+.simple-order{display:grid;gap:12px;margin-bottom:16px}
+.simple-box{display:grid;gap:14px;padding:18px;border:1px solid #8ec5e63d;border-radius:20px}
+.simple-box.has-items{border-color:#66e6bb;box-shadow:0 0 0 1px #66e6bb44}
+.simple-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.simple-head strong{font-size:18px;font-weight:700}
+.simple-head span{font-size:13px;color:var(--muted);white-space:nowrap}
+.simple-row{display:grid;grid-template-columns:36px 1fr auto;align-items:center;gap:12px}
+.simple-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:12px;background:#74d9ff1c}
+.simple-sum{font-size:17px;white-space:nowrap;text-align:right}
+.simple-bottle-item{display:grid;grid-template-columns:40px minmax(0,1fr) 136px;align-items:center;gap:12px;padding-top:10px;border-top:1px solid var(--line)}
+.mini-bottle{width:38px;height:48px;object-fit:contain}
+.simple-label strong{display:block;font-size:16px;line-height:1.2}
+.simple-label small{font-size:13px;color:var(--muted)}
+.compact-stepper{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;gap:4px;align-items:center}
+.compact-stepper .secondary{min-height:42px;padding:0;font-size:22px;border-radius:12px}
+.compact-stepper input{margin:0;min-height:42px;padding:4px 0;text-align:center;font-weight:700;font-size:18px;border-radius:12px;appearance:textfield}
+.simple-total{text-align:center;padding:18px;display:grid;gap:4px;border-radius:20px}
+.simple-total-meta{display:flex;justify-content:center;gap:8px;font-size:14px;color:var(--muted)}
+.simple-total>strong{font-size:28px;color:var(--green);letter-spacing:-.5px}
+.simple-total>small{font-size:12px;color:var(--muted)}
 .courier-row{justify-content:space-between;align-items:center;gap:12px}
-@media(max-width:520px){
-  .dual-grid{gap:10px}
-  .dual-card{padding:14px 12px;gap:10px}
-  .dual-card h3{font-size:15px}
-  .compact-stepper{grid-template-columns:36px minmax(0,1fr) 36px;gap:4px}
-  .compact-stepper .secondary{min-height:40px;font-size:20px}
-  .compact-stepper input{min-height:40px;font-size:16px}
-}
