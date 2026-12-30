@@ -654,8 +654,11 @@ class AralBot:
             verb = "қосыў" if command.startswith("/add") else "алып таслаў"
             if command.endswith("courier"):
                 await update.message.reply_text(
-                    f"{role} {verb} ушын оның телефон нөмирин жибериң (+998 90 123 45 67).\n"
-                    "Бийкар етиў ушын /bekor буйрығын жибериң."
+                    f"{role} {verb} ушын оның:\n"
+                    "• контактын жибериң (📎 → Контакт)\n"
+                    "• ямаса қәлеген хабарын forward (узатыў) қылың\n"
+                    "• ямаса телефон нөмирин / ID жазың\n"
+                    "Бийкар етиў: /bekor."
                 )
             else:
                 await update.message.reply_text(
@@ -989,7 +992,23 @@ class AralBot:
             return
         pending = context.user_data.get("staff_action")
         if pending and self.is_admin(user.id) and button not in (NEW_ORDER, STATUS, CANCEL, USERS, ADMIN_ORDERS, DELIVERIES):
-            await self.staff_action(update, context, pending, (message.text or "").split())
+            staff_args = (message.text or "").split()
+            if message.contact and message.contact.user_id:
+                c = message.contact
+                self.store.track_user(
+                    user_id=c.user_id, chat_id=c.user_id,
+                    full_name=" ".join(filter(None, [c.first_name, c.last_name])).strip() or str(c.user_id),
+                    username=None,
+                )
+                if c.phone_number:
+                    with self.store.db:
+                        self.store.db.execute("UPDATE users SET phone=? WHERE user_id=?", (c.phone_number, c.user_id))
+                staff_args = [str(c.user_id)]
+            elif message.forward_origin and getattr(message.forward_origin, "sender_user", None):
+                fu = message.forward_origin.sender_user
+                self.store.track_user(user_id=fu.id, chat_id=fu.id, full_name=fu.full_name, username=fu.username)
+                staff_args = [str(fu.id)]
+            await self.staff_action(update, context, pending, staff_args)
             return
         context.user_data.pop("staff_action", None)
         if self.app_url and button in (NEW_ORDER, STATUS, ADMIN_ORDERS, DELIVERIES):
