@@ -21,6 +21,8 @@ _DELIVERY_SELECT = """
 
 
 from routing import RouteStore
+from payments import init_payment_cards
+import re
 
 
 class DeliveryStore(RouteStore):
@@ -111,6 +113,69 @@ class DeliveryStore(RouteStore):
         """)
 
         self.init_routes()
+        init_payment_cards(self.db)
+        self.recover_stuck_couriers()
+
+    def find_user_by_phone(self, raw_phone: str):
+        digits = re.sub(r"\D", "", raw_phone or "")
+        if len(digits) == 9:
+            digits = "998" + digits
+        if len(digits) < 9:
+            return None
+        tail = digits[-9:]
+        return self.db.execute(
+            """SELECT * FROM users
+               WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''),' ',''),'-',''),'(',''),')',''),'+','') LIKE ?
+               ORDER BY last_seen DESC LIMIT 1""",
+            (f"%{tail}",),
+        ).fetchone()
+
+    def recover_stuck_couriers(self) -> dict:
+        now = time.time()
+        with self.db:
+            offers = self.db.execute(
+                """DELETE FROM courier_offers
+                   WHERE order_id IN (SELECT order_id FROM order_cancellations)
+                      OR order_id IN (SELECT order_id FROM deliveries)
+                      OR NOT EXISTS (SELECT 1 FROM staff_roles WHERE user_id=uid AND role='courier')"""
+            ).rowcount
+            cooldowns = self.db.execute(
+                "DELETE FROM offer_cooldowns WHERE until<=?", (now,)
+            ).rowcount
+            chats = self.db.execute(
+                """DELETE FROM delivery_chats
+                   WHERE order_id IN (SELECT order_id FROM order_cancellations)"""
+            ).rowcount
+        return {"cleared_offers": offers, "cleared_cooldowns": cooldowns, "cleared_chats": chats}
+
+    def reactivate_courier(self, courier_id: int) -> dict:
+        if not self.has_role(courier_id, "courier"):
+            return {"ok": False, "error": "Курьер табылмады."}
+        cleaned = self.recover_stuck_couriers()
+        with self.db:
+            c_offers = self.db.execute("DELETE FROM courier_offers WHERE uid=?", (courier_id,)).rowcount
+            c_cool = self.db.execute("DELETE FROM offer_cooldowns WHERE uid=?", (courier_id,)).rowcount
+            # Clear stale chat only if its order is cancelled or arrived more than grace window ago
+            self.db.execute(
+                """DELETE FROM delivery_chats WHERE user_id=? AND order_id IN (
+                    SELECT d.order_id FROM deliveries d WHERE d.state='arrived' AND d.arrived_at<?
+                    UNION SELECT order_id FROM order_cancellations
+                )""",
+                (courier_id, time.time() - CHAT_GRACE_SECONDS),
+            )
+            self.db.execute(
+                "UPDATE courier_bulletins SET retry=0 WHERE recipient_id=? AND sent=0",
+                (courier_id,),
+            )
+        active = self.active_delivery(courier_id)
+        return {
+            "ok": True,
+            "courier_id": courier_id,
+            "status": "busy" if active else "free",
+            "active_order_id": active["order_id"] if active else None,
+            "cleared_offers": cleaned["cleared_offers"] + c_offers,
+            "cleared_cooldowns": cleaned["cleared_cooldowns"] + c_cool,
+        }
 
     def save_admin_card(self, order_id, admin_id, message_id):
         with self.db:

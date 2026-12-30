@@ -13,7 +13,7 @@ from telegram.error import Forbidden, TelegramError
 
 from routing import LOCAL
 from bot_language import russian
-from payments import METHODS
+from payments import METHODS, order_price
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 PERIODS = {'kun': 'Күнлик', 'hafta': 'Ҳәптелик', 'oy': 'Айлық'}
@@ -53,13 +53,26 @@ def workbook(store, uid, start, end, language=None):
         ORDER BY COALESCE(h.done,d.assigned_at),d.order_id""",
         (uid,uid,start.timestamp(),end.timestamp(),end.timestamp(),end.timestamp()))
     waiting = None
+    seen_orders = set()
     for row in rows:
+        if row['order_id'] in seen_orders:
+            continue
+        seen_orders.add(row['order_id'])
         name = ILLEGAL_CHARACTERS_RE.sub('',row['full_name'] or str(row['courier_id']))[:32767]
         courier = str(row['courier_id'])
         liters = float(row['liters']) if row['liters'] else None
         method = row['payment_method']
         verified = bool(row['payment_verified_by'])
-        amount = int(row['water_cost'] or 0) + int(row['bottle_cost'] or 0)
+        if row['water_cost'] is not None or row['bottle_cost'] is not None:
+            amount = int(row['water_cost'] or 0) + int(row['bottle_cost'] or 0)
+        elif liters and liters >= 20:
+            try:
+                _, w_cost, _ = order_price(row['liters'], 0)
+                amount = w_cost
+            except ValueError:
+                amount = 0
+        else:
+            amount = 0
         completed = row['done'] is not None and row['done'] < end.timestamp()
         if completed:
             sheet = detail
@@ -117,6 +130,41 @@ def workbook(store, uid, start, end, language=None):
     book.save(result)
     result.seek(0)
     return result
+
+
+def summary_stats(store) -> dict:
+    """Real-time daily and total delivery statistics from SQLite (no double-counting)."""
+    now = datetime.now(LOCAL)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    delivered_total = store.db.execute(
+        """SELECT COUNT(DISTINCT h.order_id), COALESCE(SUM(CAST(o.liters AS REAL)), 0)
+           FROM handoffs h JOIN active_orders o ON o.id=h.order_id"""
+    ).fetchone()
+    delivered_today = store.db.execute(
+        """SELECT COUNT(DISTINCT h.order_id), COALESCE(SUM(CAST(o.liters AS REAL)), 0)
+           FROM handoffs h JOIN active_orders o ON o.id=h.order_id
+           WHERE h.done>=?""",
+        (day_start,),
+    ).fetchone()
+    revenue_total = store.db.execute(
+        """SELECT COALESCE(SUM(p.water_cost + p.bottle_cost), 0)
+           FROM handoffs h JOIN active_orders o ON o.id=h.order_id
+           LEFT JOIN order_prices p ON p.order_id=o.id"""
+    ).fetchone()[0]
+    arrived_waiting = store.db.execute(
+        """SELECT COUNT(*) FROM deliveries d
+           JOIN active_orders o ON o.id=d.order_id
+           LEFT JOIN handoffs h ON h.order_id=d.order_id
+           WHERE d.state='arrived' AND h.order_id IS NULL"""
+    ).fetchone()[0]
+    return {
+        "delivered_today": int(delivered_today[0]),
+        "liters_today": round(float(delivered_today[1] or 0), 2),
+        "delivered_total": int(delivered_total[0]),
+        "liters_total": round(float(delivered_total[1] or 0), 2),
+        "revenue_total": int(revenue_total or 0),
+        "arrived_waiting_handoff": int(arrived_waiting),
+    }
 
 
 class Reports:

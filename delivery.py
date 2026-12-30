@@ -706,8 +706,15 @@ class DeliveryService:
                 )
             if self.app_url:
                 arrival_help = "Жетип келгенде Mini App-та белгилең."
+            from telephony import get_proxy_call_info
+            proxy = get_proxy_call_info(order_id, delivery["courier_id"])
+            contact_line = (
+                f"📞 Байланыс: {proxy['proxy_number']}\n"
+                if proxy["configured"]
+                else "📞 Байланыс: сәўбет арқалы (/suhbat)\n"
+            )
             text = (f"🚚 Буйыртпа #{order_id}: жеткериў басланды.\n"
-                    f"👤 {delivery['customer_name']}\n📱 {delivery['customer_phone']}\n"
+                    f"👤 {delivery['customer_name']}\n{contact_line}"
                     + (f"{delivery['liters']} литр\n" if delivery["liters"] else "")
                     + (water_label(delivery["water_option"]) + "\n" if delivery["water_option"] else "")
                     + "Төлем: " + payment_text(delivery) + "\n" + address + "\n" + LIVE_HELP

@@ -212,15 +212,18 @@ def order_keyboard(order, *, show_payment=True):
     return InlineKeyboardMarkup(rows)
 
 
-def order_text(order, notice_status=None):
+def order_text(order, notice_status=None, show_phone: bool = True):
     created = datetime.fromtimestamp(order["created_at"], LOCAL_TIME).strftime("%d.%m.%Y %H:%M")
     status = "⏳ Жеткериўшиниң тастыйықлаўы күтилмекте" if order["status"] == "pending" else "✅ Қабыл етилди"
     lines = [
         f"💧 <b>Арал суўлары | Буйыртпа #{order['id']}</b>",
         "",
         f"👤 Аты: {escape(order['full_name'])}",
-        f"📱 Телефон: <code>{escape(order['phone'])}</code>",
     ]
+    if show_phone:
+        lines.append(f"📱 Телефон: <code>{escape(order['phone'])}</code>")
+    else:
+        lines.append("📱 Телефон: <i>(жасырылған · сәўбет арқалы байланысың)</i>")
     if order["liters"]:
         lines.append(f"💧 {order['liters']} литр")
     lines.append("Төлем: " + payment_text(order))
@@ -228,7 +231,7 @@ def order_text(order, notice_status=None):
         lines.append("🕒 " + WINDOWS[order["slot"]])
     if order["water_option"]:
         lines.append(escape(water_label(order["water_option"])))
-    if order["username"]:
+    if show_phone and order["username"]:
         lines.append(f"Telegram: @{escape(order['username'])}")
     lines.append(f"🕒 Ўақты: {created} (UTC+5)")
     if order["delivery_address"]:
@@ -364,11 +367,11 @@ class AralBot:
         rows = list(order_keyboard(order, show_payment=False).inline_keyboard)
         if buttons:
             rows.append(buttons)
-        return await bot.send_message(uid, self.admin_order_text(order) + note, parse_mode=ParseMode.HTML,
+        return await bot.send_message(uid, self.admin_order_text(order, show_phone=False) + note, parse_mode=ParseMode.HTML,
                                       reply_markup=InlineKeyboardMarkup(rows), disable_web_page_preview=True)
 
-    def admin_order_text(self, order):
-        text = order_text(order, self.store.notification_status(order["id"], "customer_accepted"))
+    def admin_order_text(self, order, show_phone: bool = True):
+        text = order_text(order, self.store.notification_status(order["id"], "customer_accepted"), show_phone=show_phone)
         delivery_status = self.delivery.status_text(order["id"])
         if order["status"] == "accepted" and not delivery_status:
             delivery_status = ("Бос жеткериўши күтилмекте." if self.store.staff_ids("courier") else

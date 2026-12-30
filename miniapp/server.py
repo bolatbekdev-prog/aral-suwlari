@@ -17,8 +17,10 @@ from socketserver import ThreadingMixIn
 from config import Settings, load_settings
 from database import Store
 from bot_language import russian
-from payments import BOTTLE_PRICES, CARD_NUMBER, CARD_OWNER, MIN_LITERS, WATER_RATE, order_price
+from payments import BOTTLE_PRICES, CARD_NUMBER, CARD_OWNER, MIN_LITERS, WATER_RATE, get_active_cards, get_all_cards, order_price, upsert_payment_card
+from reports import summary_stats
 from routing import WINDOWS, WATER_OPTIONS
+from telephony import get_proxy_call_info, telephony_status
 
 ROOT = Path(__file__).resolve().parent
 STATUS = {400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',413:'Payload Too Large',500:'Internal Server Error',503:'Service Unavailable'}
@@ -196,10 +198,52 @@ class MiniApp:
             return reverse(lat,lon)
         if path == '/api/me' and method == 'GET':
             profile = s.user(uid)
+            active_cards = get_active_cards(s.db)
+            primary_card = active_cards[0] if active_cards else {'network':'HUMO','number':CARD_NUMBER,'owner':CARD_OWNER}
             return {'user':{'id':uid,'name':profile['full_name'] if profile else user.get('first_name',''), 'phone':profile['phone'] if profile else ''},'roles':roles, 'language':profile['language'] if profile else None,
                 'slots':WINDOWS,'bottles':list(WATER_OPTIONS),'demo':self.demo,
                 'pricing':{'minimum':MIN_LITERS,'rate':WATER_RATE,'bottles':BOTTLE_PRICES},
-                'card':{'number':CARD_NUMBER,'owner':CARD_OWNER},'purchased':s.bottle_progress(uid)}
+                'card':{'number':primary_card['number'],'owner':primary_card['owner'],'network':primary_card['network']},
+                'cards':active_cards,'telephony':telephony_status(),'purchased':s.bottle_progress(uid)}
+        if path == '/api/cards' and method == 'GET':
+            return {'cards': get_all_cards(s.db) if 'admin' in roles else get_active_cards(s.db)}
+        if path == '/api/cards' and method == 'POST':
+            if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
+            try:
+                card = upsert_payment_card(
+                    s.db,
+                    data.get('network', ''),
+                    data.get('number', ''),
+                    data.get('owner', ''),
+                    bool(data.get('active', True)),
+                )
+            except ValueError as exc:
+                raise APIError(400, str(exc))
+            return {'ok': True, 'card': card, 'cards': get_all_cards(s.db)}
+        if path == '/api/stats' and method == 'GET':
+            if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
+            return summary_stats(s)
+        if path == '/api/courier/reactivate' and method == 'POST':
+            if 'courier' not in roles: raise APIError(403, 'Тек жеткериўши ушын.')
+            return s.reactivate_courier(uid)
+        if path == '/api/couriers/search' and method == 'GET':
+            if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
+            found = s.find_user_by_phone(query.get('phone', ''))
+            if not found:
+                return {'user': None}
+            return {'user': {
+                'user_id': found['user_id'],
+                'name': found['full_name'] or '',
+                'phone': found['phone'] or '',
+                'is_courier': s.has_role(found['user_id'], 'courier'),
+            }}
+        reactivate_match = re.fullmatch(r'/api/couriers/([1-9][0-9]{0,17})/reactivate', path)
+        if method == 'POST' and reactivate_match:
+            if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
+            result = s.reactivate_courier(int(reactivate_match[1]))
+            if not result['ok']:
+                raise APIError(404, result['error'])
+            return result
         if path == '/api/orders' and method == 'GET':
             view = query.get('view','customer')
             if view not in roles: raise APIError(403,'Рухсат жоқ.')
@@ -221,8 +265,12 @@ class MiniApp:
             orders=[self.public_order(row) for row in rows]
             if view=='courier':
                 for order in orders:
+                    # Security: couriers must never receive customer phone numbers from the API.
+                    order['phone'] = ''
                     if order['courier_id'] is None and order['nominee']!=uid:
-                        order.update(full_name='',phone='',delivery_address='',latitude=None,longitude=None)
+                        order.update(full_name='',delivery_address='',latitude=None,longitude=None)
+                    elif order['courier_id'] == uid:
+                        order['proxy_call'] = get_proxy_call_info(order['id'], uid)
             return {'orders':orders,'purchased':s.bottle_progress(uid) if view=='customer' else None}
         if path == '/api/couriers' and method=='GET':
             if 'admin' not in roles: raise APIError(403,'Рухсат жоқ.')
@@ -230,10 +278,20 @@ class MiniApp:
                 SELECT uid,lat,lon,observed FROM loads WHERE expiry>? AND observed>=?
                 UNION ALL SELECT courier_id,latitude,longitude,updated_at FROM deliveries
                 WHERE tracking_stopped=0 AND live_until>? AND updated_at>=? AND state!='arrived'
-            ), latest AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY uid ORDER BY observed DESC) AS pos FROM points)
-            SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name,l.lat,l.lon,l.observed
+            ), latest AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY uid ORDER BY observed DESC) AS pos FROM points),
+            active_trips AS (
+                SELECT d.courier_id, MIN(d.order_id) AS active_order_id
+                FROM deliveries d
+                WHERE d.state!='arrived' AND d.order_id NOT IN (SELECT order_id FROM order_cancellations)
+                GROUP BY d.courier_id
+            )
+            SELECT r.user_id,COALESCE(u.full_name,'Курьер') AS name,COALESCE(u.phone,'') AS phone,
+                   l.lat,l.lon,l.observed,a.active_order_id,
+                   CASE WHEN a.active_order_id IS NOT NULL THEN 'busy' ELSE 'free' END AS status
             FROM staff_roles r LEFT JOIN users u ON u.user_id=r.user_id
-            LEFT JOIN latest l ON l.uid=r.user_id AND l.pos=1 WHERE r.role='courier' ORDER BY name""",
+            LEFT JOIN latest l ON l.uid=r.user_id AND l.pos=1
+            LEFT JOIN active_trips a ON a.courier_id=r.user_id
+            WHERE r.role='courier' ORDER BY name""",
             (time.time(),time.time()-120,time.time(),time.time()-120))
             return {'couriers':[dict(row) for row in rows]}
         if path == '/api/orders' and method=='POST':
