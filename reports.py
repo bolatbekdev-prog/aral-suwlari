@@ -43,14 +43,14 @@ def workbook(store, uid, start, end, language=None):
     headers = ['Буйыртпа','Ўақты','Жеткериўши','Telegram ID','Литр','Төлем усылы','Карта төлеми','Сумма']
     detail.append(headers)
     totals = defaultdict(lambda: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    rows = store.db.execute("""SELECT d.order_id,d.courier_id,u.full_name,o.liters,h.done,d.assigned_at,
-            o.payment_method,o.payment_verified_by,p.water_cost,p.bottle_cost
-        FROM deliveries d JOIN active_orders o ON o.id=d.order_id LEFT JOIN handoffs h ON h.order_id=d.order_id
+    rows = store.db.execute("""SELECT o.id AS order_id,d.courier_id,u.full_name,o.liters,h.done,
+            d.assigned_at,o.created_at,o.payment_method,o.payment_verified_by,p.water_cost,p.bottle_cost
+        FROM active_orders o LEFT JOIN deliveries d ON d.order_id=o.id LEFT JOIN handoffs h ON h.order_id=o.id
         LEFT JOIN users u ON u.user_id=d.courier_id
         LEFT JOIN order_prices p ON p.order_id=o.id
         WHERE (? IS NULL OR d.courier_id=?) AND ((h.done>=? AND h.done<?)
-            OR (d.assigned_at<? AND (h.done IS NULL OR h.done>=?)))
-        ORDER BY COALESCE(h.done,d.assigned_at),d.order_id""",
+            OR (COALESCE(d.assigned_at,o.created_at)<? AND (h.done IS NULL OR h.done>=?)))
+        ORDER BY COALESCE(h.done,d.assigned_at,o.created_at),o.id""",
         (uid,uid,start.timestamp(),end.timestamp(),end.timestamp(),end.timestamp()))
     waiting = None
     seen_orders = set()
@@ -58,8 +58,9 @@ def workbook(store, uid, start, end, language=None):
         if row['order_id'] in seen_orders:
             continue
         seen_orders.add(row['order_id'])
-        name = ILLEGAL_CHARACTERS_RE.sub('',row['full_name'] or str(row['courier_id']))[:32767]
-        courier = str(row['courier_id'])
+        raw_name = row['full_name'] or (str(row['courier_id']) if row['courier_id'] is not None else ('Не назначен' if language == 'ru' else 'Бириктирилмеген'))
+        name = ILLEGAL_CHARACTERS_RE.sub('', raw_name)[:32767]
+        courier = str(row['courier_id']) if row['courier_id'] is not None else '—'
         liters = float(row['liters']) if row['liters'] else None
         method = row['payment_method']
         verified = bool(row['payment_verified_by'])
@@ -92,7 +93,7 @@ def workbook(store, uid, start, end, language=None):
                 waiting = book.create_sheet('Тастыйықлаў күтилип атыр')
                 waiting.append([headers[0],'Бириктирилген ўақты',*headers[2:]])
             sheet = waiting
-        stamp = row['done'] if completed else row['assigned_at']
+        stamp = row['done'] if completed else (row['assigned_at'] if row['assigned_at'] is not None else row['created_at'])
         sheet.append([row['order_id'],datetime.fromtimestamp(stamp,LOCAL).replace(tzinfo=None),name,courier,liters,
                       METHODS.get(method,'Көрсетилмеген'),
                       ('Тастыйықланды' if verified else 'Күтилип атыр') if method=='card' else '—', amount])
