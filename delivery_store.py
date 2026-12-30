@@ -304,7 +304,7 @@ class DeliveryStore(RouteStore):
             if self.delivery(order_id) or self.cancelled(order_id):
                 return False
             self.db.execute("INSERT OR REPLACE INTO order_nominees VALUES(?,?)", (order_id, courier_id))
-            self.db.execute("DELETE FROM courier_offers WHERE order_id=?", (order_id,))
+            self.db.execute("DELETE FROM courier_offers WHERE order_id=? OR uid=?", (order_id, courier_id))
             self.db.execute("INSERT INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)",
                             (order_id, courier_id, now + 3153600000))
             offer_id = self.db.execute(
