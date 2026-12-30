@@ -572,15 +572,15 @@ class AralBot:
             await self.refresh_commands(context.bot,user.id)
         self.store.revive_notifications(user.id, self.settings.admin_id)
         self.store.revive_delivery_events(user.id)
+        if (context.args or [None])[0] == "kuryer" and not self.is_staff(user.id):
+            await update.message.reply_text(
+                "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
+                reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
+            )
+            return
         if self.app_url:
             if self.is_staff(user.id) and u and u["language"]:
                 await update.message.reply_text("Бас меню", reply_markup=self.menu(user.id))
-            if context.args and context.args[0] == "kuryer" and not self.is_staff(user.id):
-                await update.message.reply_text(
-                    "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
-                    reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
-                )
-                return
             await self.app_panel(update)
             await self.deliver(context.bot)
             await self.delivery.flush(context.bot)
@@ -611,12 +611,6 @@ class AralBot:
             await update.message.reply_text("🚚 Жеткериўши бөлими. /yuk 650 — машинадағы литрди киритиң, соң жанлы локация жибериң. /yetkazish — маршрут. /hisobot — Excel.",
                                             reply_markup=self.menu(user.id))
             await self.delivery.deliveries(update, context)
-            return
-        if context.args and context.args[0] == "kuryer" and not self.is_staff(user.id):
-            await update.message.reply_text(
-                "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
-                reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
-            )
             return
         await self.new_order(update, context)
         await self.delivery.flush(context.bot)
@@ -693,13 +687,11 @@ class AralBot:
                 if command == "/addcourier":
                     saved = self.store.add_pending_courier(raw_arg, update.effective_user.id)
                     if saved:
-                        bot_user = getattr(context.bot, "username", None)
-                        link = f"https://t.me/{bot_user}?start=kuryer" if bot_user else "/start kuryer"
+                        uname = getattr(context.bot, "username", None)
+                        invite = f"https://t.me/{uname}?start=kuryer" if uname else "/start kuryer"
                         await update.message.reply_text(
                             f"⏳ {saved} — жеткериўшилер нәўбетине сақланды!\n\n"
-                            f"Усы силтемени жеткериўшиге жибериң:\n{link}\n\n"
-                            "Ол силтеме арқалы кирип телефон нөмирин жиберсе — автомат жеткериўши болады "
-                            "(әпиўайы пайдаланыўшыларға бул сораў көринбейди)."
+                            f"Усы силтемени жеткериўшиге жибериң (ол басып телефон нөмирин жиберсе, автомат жеткериўши болады):\n{invite}"
                         )
                         return
                 elif command == "/delcourier" and self.store.remove_pending_courier(raw_arg):
