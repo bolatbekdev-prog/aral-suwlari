@@ -84,7 +84,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_prompt_for_staff_id_retry_and_cancel(self):
         await self.message(ADMIN, text="/kuryer_qoshish")
-        self.assertIn("чат ID", self.sent_to(ADMIN)[-1]["text"])
+        self.assertIn("телефон", self.sent_to(ADMIN)[-1]["text"])
         await self.message(ADMIN, text="abc")
         await self.message(ADMIN, text=str(OTHER))
         self.assertTrue(self.store.has_role(OTHER, "courier"))

@@ -226,6 +226,19 @@ class MiniApp:
         if path == '/api/courier/reactivate' and method == 'POST':
             if 'courier' not in roles: raise APIError(403, 'Тек жеткериўши ушын.')
             return s.reactivate_courier(uid)
+        if path == '/api/couriers' and method == 'POST':
+            if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
+            raw_phone = text(data, 'phone', 9, 25)
+            found = s.find_user_by_phone(raw_phone)
+            if not found:
+                raise APIError(404, 'Бул телефон нөмири менен пайдаланыўшы табылмады.')
+            s.add_role(found['user_id'], 'courier')
+            s.cancel_draft(found['user_id'])
+            return {'ok': True, 'courier': {
+                'user_id': found['user_id'],
+                'name': found['full_name'] or 'Курьер',
+                'phone': found['phone'] or raw_phone,
+            }}
         if path == '/api/couriers/search' and method == 'GET':
             if 'admin' not in roles: raise APIError(403, 'Тек админ ушын.')
             found = s.find_user_by_phone(query.get('phone', ''))

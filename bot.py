@@ -648,34 +648,66 @@ class AralBot:
             for start in range(0, len(lines), 25):
                 await update.message.reply_text("\n".join(lines[start:start+25]))
             return
-        if len(args) != 1 or not re.fullmatch(r"[1-9][0-9]{0,15}", args[0]):
+        if len(args) == 0:
             context.user_data["staff_action"] = command
             role = "Админ" if command.endswith("admin") else "Жеткериўши"
             verb = "қосыў" if command.startswith("/add") else "алып таслаў"
-            await update.message.reply_text(f"{role} {verb} ушын оның Telegram чат ID нөмирин жибериң. "
-                                            "ID нөмирин /mening_id арқалы билсе болады. Бийкар етиў ушын /bekor буйрығын жибериң.")
+            if command.endswith("courier"):
+                await update.message.reply_text(
+                    f"{role} {verb} ушын оның телефон нөмирин жибериң (+998 90 123 45 67).\n"
+                    "Бийкар етиў ушын /bekor буйрығын жибериң."
+                )
+            else:
+                await update.message.reply_text(
+                    f"{role} {verb} ушын оның Telegram чат ID нөмирин жибериң. "
+                    "ID нөмирин /mening_id арқалы билсе болады. Бийкар етиў ушын /bekor буйрығын жибериң."
+                )
             return
-        target = int(args[0])
+        raw_arg = " ".join(args).strip()
+        target = None
+        display_label = None
+        if command.endswith("courier") and (raw_arg.startswith("+") or not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg) or len(re.sub(r"\D", "", raw_arg)) in (9, 12)):
+            found = self.store.find_user_by_phone(raw_arg)
+            if found:
+                target = found["user_id"]
+                display_label = f"{found['full_name'] or target} ({found['phone'] or raw_arg})"
+            elif not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg):
+                context.user_data["staff_action"] = command
+                await update.message.reply_text(
+                    "Бул телефон нөмири менен пайдаланыўшы табылмады. "
+                    "Алды менен ол ботқа /start басып, телефон нөмирин жибериўи керек."
+                )
+                return
+        if target is None:
+            if len(args) != 1 or not re.fullmatch(r"[1-9][0-9]{0,15}", args[0]):
+                context.user_data["staff_action"] = command
+                role = "Админ" if command.endswith("admin") else "Жеткериўши"
+                verb = "қосыў" if command.startswith("/add") else "алып таслаў"
+                hint = "телефон нөмирин (+998 90 123 45 67)" if command.endswith("courier") else "Telegram чат ID нөмирин"
+                await update.message.reply_text(f"{role} {verb} ушын оның {hint} жибериң. Бийкар етиў ушын /bekor буйрығын жибериң.")
+                return
+            target = int(args[0])
         if target >= 2**52:
             await update.message.reply_text("Жеке Telegram чат ID-син тексериң.")
             return
         role = "admin" if command.endswith("admin") else "courier"
         role_name = "админ" if role == "admin" else "жеткериўши"
+        label = display_label or str(target)
         if command in ("/deladmin", "/delcourier"):
             if role == "admin" and target == self.settings.admin_id:
                 await update.message.reply_text("Бас админ сақланады.")
                 return
             if not self.store.remove_role(target, role):
-                await update.message.reply_text("Бул ID усы ролде жоқ.")
+                await update.message.reply_text("Бул пайдаланыўшы усы ролде жоқ.")
                 return
             await self.refresh_commands(context.bot,target)
             note = " Ҳәзирги жеткериўин тамамлайды." if role == "courier" and self.store.active_delivery(target) else ""
-            await update.message.reply_text(f"✅ {target} — {role_name} дизиминен алынды.{note}")
+            await update.message.reply_text(f"✅ {label} — {role_name} дизиминен алынды.{note}")
             return
         self.store.add_role(target, role)
         self.store.cancel_draft(target)
         await self.refresh_commands(context.bot,target)
-        await update.message.reply_text(f"✅ {target} — {role_name}. Жаңа меню ушын /start.")
+        await update.message.reply_text(f"✅ {label} — {role_name}. Жаңа меню ушын /start.")
 
     async def myid(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
