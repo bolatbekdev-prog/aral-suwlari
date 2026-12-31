@@ -1205,6 +1205,15 @@ class AralBot:
             else:
                 await message.reply_text("Неше литр суў керек? Кеминде 20 литр (8 000 сум).", reply_markup=liters_keyboard())
             return
+        if context.user_data.get("awaiting_own_container") and draft and draft["checkout_phone"] and draft["liters"] and message.text and not button:
+            desc = message.text.strip()[:120]
+            if desc:
+                context.user_data.pop("awaiting_own_container", None)
+                order = self.submit_water_choice(user, draft, f"{WATER_OPTIONS[0]} ({desc})")
+                if order:
+                    await self.delivery.flush(context.bot)
+                    await self.deliver(context.bot)
+                return
         if draft["checkout_phone"] and (button in WATER_OPTIONS or button in ("1", "2")):
             option = WATER_OPTIONS[int(message.text)] if button in ("1", "2") else button
             order = self.submit_water_choice(user, draft, option)
@@ -1299,6 +1308,11 @@ class AralBot:
         if cancelled:
             self.store.cancel_draft(user.id)
             text = "Буйыртпа бийкар етилди."
+        elif match[3] == "0":
+            context.user_data["awaiting_own_container"] = True
+            await query.answer()
+            await query.edit_message_text("🫙 Ыдысыңыз не ямаса қандай? (мысалы: 20л баклашка, канистра...)\nЖазып жибериң:")
+            return
         else:
             option = WATER_OPTIONS[int(match[3])]
             self.submit_water_choice(user, draft, option)

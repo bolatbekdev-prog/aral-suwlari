@@ -92,7 +92,8 @@ def checkout(data):
         address = text(data,'address',1 if lat is not None else 5,500)
     key = text(data,'request_id',16,80)
     if not re.fullmatch(r'[A-Za-z0-9-]+',key): raise APIError(400,'Буйыртпа кілти жарамсыз.')
-    return dict(**extra,bottle_count=count,name=name,phone=phone,liters=liters,quantity=quantity,bottle=option,slot=slot,payment=payment,address=address,latitude=lat,longitude=lon,request_id=key)
+    own_container = (data.get('own_container') or '').strip()[:120] if isinstance(data.get('own_container'), str) else ''
+    return dict(**extra,bottle_count=count,name=name,phone=phone,liters=liters,quantity=quantity,bottle=option,slot=slot,payment=payment,address=address,latitude=lat,longitude=lon,own_container=own_container,request_id=key)
 
 class MiniApp:
     def __init__(self, settings, demo=False):
@@ -319,9 +320,16 @@ class MiniApp:
                 now=time.time()
                 source=-int(hashlib.sha256((str(uid)+clean['request_id']).encode()).hexdigest()[:15],16)-1
                 pair = clean.get('new_bottles')
-                water_option = WATER_OPTIONS[clean['bottle']]
-                if pair and any(pair):
-                    water_option = ' · '.join(f'{WATER_OPTIONS[i]} × {n}' for i,n in enumerate(pair,1) if n)
+                own_note = f" ({clean['own_container']})" if clean.get('own_container') else ''
+                water_option = WATER_OPTIONS[clean['bottle']] + (own_note if clean['bottle'] == 0 else '')
+                if pair is not None:
+                    own_liters = max(0, clean['liters'] - sum(pair) * 20)
+                    parts = []
+                    if own_liters > 0:
+                        parts.append(f"{WATER_OPTIONS[0]}{own_note}")
+                    parts.extend(f'{WATER_OPTIONS[i]} × {n}' for i,n in enumerate(pair,1) if n)
+                    if parts:
+                        water_option = ' · '.join(parts)
                 cursor=s.db.execute('''INSERT INTO orders(user_id,chat_id,full_name,username,phone,latitude,longitude,
                     delivery_address,created_at,source_message_id,water_option,liters,slot,payment_method)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(uid,uid,clean['name'],user.get('username'),clean['phone'],
