@@ -70,8 +70,8 @@ class MiniAppTests(unittest.TestCase):
 
     def test_independent_water_and_new_bottles(self):
         for index, (liters, pair, total) in enumerate([
-            (60, [0, 0], 24000), (20, [1, 0], 68000),
-            (20, [0, 1], 48000), (20, [2, 1], 168000),
+            (60, [0, 0], 24000), (20, [1, 0], 60000),
+            (20, [0, 1], 40000), (40, [0, 2], 80000), (20, [2, 1], 160000),
         ]):
             body = dict(self.order, liters=liters, quantity=1, new_bottles=pair,
                         request_id=f'mixed-bottles-{index:04}')

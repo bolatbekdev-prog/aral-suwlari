@@ -367,7 +367,7 @@ class AralBot:
         rows = list(order_keyboard(order, show_payment=False).inline_keyboard)
         if buttons:
             rows.append(buttons)
-        return await bot.send_message(uid, self.admin_order_text(order, show_phone=False) + note, parse_mode=ParseMode.HTML,
+        return await bot.send_message(uid, self.admin_order_text(order, show_phone=True) + note, parse_mode=ParseMode.HTML,
                                       reply_markup=InlineKeyboardMarkup(rows), disable_web_page_preview=True)
 
     def admin_order_text(self, order, show_phone: bool = True):
@@ -451,7 +451,7 @@ class AralBot:
                             *self.store.staff_ids("admin"),
                             *self.store.staff_ids("courier"),
                         ]
-                        notify_new_order(order, recipients=staff)
+                        notify_new_order(order, recipients=staff, full_text=self.admin_order_text(order))
                     elif self.store.user(order["user_id"])["language"] == "ru":
                         accepted = kind == "customer_accepted"
                         label = "принят" if accepted else "сохранён"
@@ -572,11 +572,47 @@ class AralBot:
             await self.refresh_commands(context.bot,user.id)
         self.store.revive_notifications(user.id, self.settings.admin_id)
         self.store.revive_delivery_events(user.id)
-        if (context.args or [None])[0] == "kuryer" and not self.is_staff(user.id):
+        start_arg = (context.args or [None])[0]
+        if start_arg == "kuryer" and not self.is_staff(user.id):
             await update.message.reply_text(
                 "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
                 reply_markup=ReplyKeyboardMarkup([[KeyboardButton(PHONE, request_contact=True)]], resize_keyboard=True, one_time_keyboard=True),
             )
+            return
+        order_match = re.fullmatch(r"order_([1-9][0-9]{0,11})", start_arg or "")
+        if order_match and self.is_staff(user.id):
+            oid = int(order_match[1])
+            order = self.store.order(oid)
+            if not order:
+                await update.message.reply_text(f"❌ Буйыртпа #{oid} табылмады.")
+                return
+            if self.is_admin(user.id):
+                await update.message.reply_text(
+                    self.admin_order_text(order),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=self.admin_order_keyboard(order, user.id),
+                    disable_web_page_preview=True,
+                )
+            else:
+                trip = self.store.delivery(oid)
+                if trip and trip["courier_id"] == user.id:
+                    await update.message.reply_text(
+                        self.admin_order_text(order, show_phone=True),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=self.delivery.trip_keyboard(trip),
+                        disable_web_page_preview=True,
+                    )
+                elif not trip and not self.store.cancelled(oid):
+                    await self.send_courier_card(context.bot, user.id, order, [
+                        InlineKeyboardButton("✅ Қабыл етиў", callback_data=f"claim:{oid}"),
+                        InlineKeyboardButton("Өткизип жибериў", callback_data=f"skip:{oid}"),
+                    ])
+                else:
+                    await update.message.reply_text(
+                        self.admin_order_text(order, show_phone=True),
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True,
+                    )
             return
         if self.app_url:
             if self.is_staff(user.id) and u and u["language"]:

@@ -15,7 +15,7 @@ def _resolve_main_bot_url() -> str | None:
     global _MAIN_BOT_URL
     explicit = os.environ.get("MAIN_BOT_URL", "").strip()
     if explicit.startswith("https://"):
-        return explicit
+        return explicit.split("?", 1)[0]
     username = os.environ.get("MAIN_BOT_USERNAME", "").strip().lstrip("@")
     if username:
         return f"https://t.me/{username}"
@@ -42,16 +42,29 @@ def _send_ntfy(payload: dict, url: str, token: str):
         LOG.warning("ntfy alert delivery failed: %s", type(exc).__name__)
 
 
-def _send_telegram(token: str, chat_ids: list[int], text: str):
+def _send_telegram(
+    token: str,
+    chat_ids: list[int],
+    text: str,
+    *,
+    order_id: int | None = None,
+    parse_mode: str | None = None,
+):
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     bot_url = _resolve_main_bot_url()
+    if bot_url and order_id:
+        deep_url = f"{bot_url}?start=order_{order_id}"
+    else:
+        deep_url = bot_url
     markup = (
-        {"inline_keyboard": [[{"text": "💧 Aral suwları ботқа өтиў", "url": bot_url}]]}
-        if bot_url
+        {"inline_keyboard": [[{"text": "💧 Aral Suwları botiga o'tish", "url": deep_url}]]}
+        if deep_url
         else None
     )
     for chat_id in chat_ids:
-        payload = {"chat_id": chat_id, "text": text}
+        payload = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
         if markup:
             payload["reply_markup"] = markup
         try:
@@ -68,15 +81,19 @@ def _dispatch(
     tags: list[str],
     bot_token_env: str,
     recipients: list[int] | None = None,
+    telegram_text: str | None = None,
+    parse_mode: str | None = None,
+    order_id: int | None = None,
 ):
     tg_token = os.environ.get(bot_token_env, "").strip()
     if tg_token and recipients:
-        text = f"{title}\n{message}" if message else title
+        text = telegram_text or (f"{title}\n{message}" if message else title)
         unique_ids = list(dict.fromkeys(int(uid) for uid in recipients if uid))
         if unique_ids:
             threading.Thread(
                 target=_send_telegram,
                 args=(tg_token, unique_ids, text[:4000]),
+                kwargs={"order_id": order_id, "parse_mode": parse_mode},
                 daemon=True,
             ).start()
 
@@ -94,7 +111,7 @@ def _dispatch(
         threading.Thread(target=_send_ntfy, args=(payload, base_url, token), daemon=True).start()
 
 
-def notify_new_order(order, recipients: list[int] | None = None):
+def notify_new_order(order, recipients: list[int] | None = None, full_text: str | None = None):
     parts = []
     if order["liters"]:
         parts.append(f"{order['liters']} л")
@@ -109,6 +126,9 @@ def notify_new_order(order, recipients: list[int] | None = None):
         tags=["new_order", "droplet"],
         bot_token_env="NEW_ORDER_BOT_TOKEN",
         recipients=recipients,
+        telegram_text=full_text,
+        parse_mode="HTML" if full_text else None,
+        order_id=order["id"],
     )
 
 
@@ -121,4 +141,5 @@ def notify_order_cancelled(order_id: int, reason: str = "", recipients: list[int
         tags=["order_cancelled", "x"],
         bot_token_env="CANCEL_BOT_TOKEN",
         recipients=recipients,
+        order_id=order_id,
     )

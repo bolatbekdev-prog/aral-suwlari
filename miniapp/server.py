@@ -281,12 +281,8 @@ class MiniApp:
             orders=[self.public_order(row) for row in rows]
             if view=='courier':
                 for order in orders:
-                    # Security: couriers must never receive customer phone numbers from the API.
-                    order['phone'] = ''
                     if order['courier_id'] is None and order['nominee']!=uid:
                         order.update(full_name='',delivery_address='',latitude=None,longitude=None)
-                    elif order['courier_id'] == uid:
-                        order['proxy_call'] = get_proxy_call_info(order['id'], uid)
             return {'orders':orders,'purchased':s.bottle_progress(uid) if view=='customer' else None}
         if path == '/api/couriers' and method=='GET':
             if 'admin' not in roles: raise APIError(403,'Рухсат жоқ.')
@@ -333,13 +329,13 @@ class MiniApp:
                     str(clean['liters']*clean['quantity']),clean['slot'],clean['payment']))
                 oid=cursor.lastrowid
                 if pair is not None:
-                    _, water_cost, _ = order_price(clean['liters'], 0)
+                    own_liters = max(0, clean['liters'] - sum(pair) * 20)
+                    water_cost = own_liters * WATER_RATE
                     bottle_cost = sum(n*price for n,price in zip(pair,BOTTLE_PRICES[1:]))
                     s.db.execute('INSERT INTO order_prices VALUES(?,?,?,?)',(oid,sum(pair),water_cost,bottle_cost))
                 else:
                     s.save_price(oid,clean["liters"]*clean["quantity"],clean["bottle"],clean["bottle_count"])
                 s._upsert_user(user_id=uid,chat_id=uid,full_name=clean['name'],username=user.get('username'),phone=clean['phone'],now=now)
-                s.activate_pending_courier(uid, clean['phone'])
                 s.db.execute('INSERT INTO miniapp_requests VALUES(?,?,?,?)',(uid,clean['request_id'],digest,oid))
                 s.db.execute('INSERT INTO miniapp_items(order_id,item_liters,item_quantity,total_bottles,handled_count) VALUES(?,?,?,?,?)',(oid,clean['liters'],clean['quantity'],clean.get('total_bottles'),pair[0] if pair is not None else None))
                 s.db.executemany('INSERT INTO outbox(order_id,kind) VALUES(?,?)',[(oid,'admin_order'),(oid,'customer_receipt')])

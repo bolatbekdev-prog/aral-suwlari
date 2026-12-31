@@ -96,8 +96,6 @@ class DeliveryService:
             maps.append(InlineKeyboardButton("Yandex Maps", url=yandex))
         if maps:
             rows.append(maps)
-        if _chat_open(delivery):
-            rows.append([InlineKeyboardButton("📞 Nomer", callback_data=f"nomer:{order_id}")])
         if not self.app_url and delivery["state"] != "arrived":
             rows.append([InlineKeyboardButton("✅ Жетип келдим", callback_data=f"darrive:{order_id}")])
         rows.extend(verification_buttons(delivery,order_id))
@@ -114,8 +112,6 @@ class DeliveryService:
         if viewer != delivery["courier_id"]:
             return []
         rows = []
-        if _chat_open(delivery):
-            rows.append([InlineKeyboardButton("📞 Nomer", callback_data=f"nomer:{order['id']}")])
         if not self.app_url and delivery["state"] != "arrived":
             rows.append([InlineKeyboardButton("✅ Жетип келдим", callback_data=f"darrive:{order['id']}")])
         return rows
@@ -733,7 +729,7 @@ class DeliveryService:
             if self.app_url:
                 arrival_help = "Жетип келгенде Mini App-та белгилең."
             text = (f"🚚 Буйыртпа #{order_id}: жеткериў басланды.\n"
-                    f"👤 {delivery['customer_name']}\n📱 Nomer\n"
+                    f"👤 {delivery['customer_name']}\n📱 {delivery['customer_phone']}\n"
                     + (f"{delivery['liters']} литр\n" if delivery["liters"] else "")
                     + (water_label(delivery["water_option"]) + "\n" if delivery["water_option"] else "")
                     + "Төлем: " + payment_text(delivery) + "\n" + address + "\n" + LIVE_HELP

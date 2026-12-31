@@ -65,22 +65,21 @@ class UpgradeScenariosTest(unittest.TestCase):
     def test_combined_orders_and_pricing(self):
         oid_own = self.place("req-own-000000001", 40, 0, 0)
         oid_new = self.place("req-new-000000002", 20, 1, 0)
+        oid_plain2 = self.place("req-pln-000000004", 40, 0, 2)
         oid_mix = self.place("req-mix-000000003", 60, 1, 1)
         orders = {o["id"]: o for o in self.app.api(self.store, {"id": 1}, "GET", "/api/orders", {"view": "admin"}, {})["orders"]}
         self.assertEqual(orders[oid_own]["water_cost"] + orders[oid_own]["bottle_cost"], 16000)
-        self.assertEqual(orders[oid_new]["water_cost"] + orders[oid_new]["bottle_cost"], 68000)
-        self.assertEqual(orders[oid_mix]["water_cost"] + orders[oid_mix]["bottle_cost"], 124000)
+        self.assertEqual(orders[oid_new]["water_cost"] + orders[oid_new]["bottle_cost"], 60000)
+        self.assertEqual(orders[oid_plain2]["water_cost"] + orders[oid_plain2]["bottle_cost"], 80000)
+        self.assertEqual(orders[oid_mix]["water_cost"] + orders[oid_mix]["bottle_cost"], 108000)
 
-    def test_courier_cannot_see_customer_phone_but_admin_can(self):
+    def test_courier_and_admin_both_see_customer_phone(self):
         oid = self.place("req-sec-000000001", 20, 0, 0)
         self.assertTrue(self.store.claim_order(oid, 2))
         courier_orders = self.app.api(self.store, {"id": 2}, "GET", "/api/orders", {"view": "courier"}, {})["orders"]
         admin_orders = self.app.api(self.store, {"id": 1}, "GET", "/api/orders", {"view": "admin"}, {})["orders"]
-        self.assertEqual(courier_orders[0]["phone"], "")
+        self.assertEqual(courier_orders[0]["phone"], "+998909998877")
         self.assertEqual(admin_orders[0]["phone"], "+998909998877")
-        proxy = get_proxy_call_info(oid, 2)
-        self.assertFalse(proxy["configured"])
-        self.assertIsNone(proxy["call_url"])
 
     def test_courier_phone_search_and_reactivation_and_no_double_accept(self):
         found = self.app.api(self.store, {"id": 1}, "GET", "/api/couriers/search", {"phone": "90 222 22 22"}, {})
