@@ -68,7 +68,7 @@ class DeliveryService:
             state = "🔴 Бәнт" if self.store.active_delivery(uid) else "🟢 Бос"
             if not user:
                 state = "⚪ Ботқа кирмеген"
-            choices.append((uid, f"{state} · {name} ({uid})"))
+            choices.append((uid, f"{state} · {name}"))
         return choices
 
     @staticmethod

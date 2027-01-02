@@ -575,13 +575,22 @@ class AralBot:
         start_arg = (context.args or [None])[0]
         invite_match = re.fullmatch(r"invite_([A-Za-z0-9]{6,24})", start_arg or "")
         if invite_match and not self.is_admin(user.id):
-            if self.store.accept_courier_invite(user.id, invite_match[1]):
+            accepted = self.store.accept_courier_invite(user.id, invite_match[1])
+            if accepted:
                 self.store.cancel_draft(user.id)
                 await self.refresh_commands(context.bot, user.id)
                 await update.message.reply_text(
                     "✅ Сиз жеткериўши сыпатында қосылдыңыз!",
                     reply_markup=self.menu(user.id),
                 )
+                if accepted.get("created_by") and accepted["created_by"] != user.id:
+                    try:
+                        await context.bot.send_message(
+                            accepted["created_by"],
+                            f"✅ {user.full_name} жеткериўши сыпатында қосылды!",
+                        )
+                    except TelegramError:
+                        pass
                 if self.app_url:
                     await self.app_panel(update)
                 return
@@ -712,19 +721,16 @@ class AralBot:
             context.user_data["staff_action"] = command
             role = "Админ" if command.endswith("admin") else "Жеткериўши"
             verb = "қосыў" if command.startswith("/add") else "алып таслаў"
-            if command.endswith("courier"):
-                extra = ""
-                if command == "/addcourier":
-                    tok = self.store.create_courier_invite(update.effective_user.id)
-                    uname = getattr(context.bot, "username", None)
-                    ref_link = f"https://t.me/{uname}?start=invite_{tok}" if uname else f"/start invite_{tok}"
-                    extra = f"\n\n🔗 Реферал силтеме (қәлеген адам усы силтемеден кирип Start басса, дәрриў жеткериўши болады):\n{ref_link}"
+            if command == "/addcourier":
                 await update.message.reply_text(
-                    f"{role} {verb} ушын оның:\n"
-                    "• контактын жибериң (📎 → Контакт)\n"
-                    "• ямаса қәлеген хабарын forward (узатыў) қылың\n"
-                    "• ямаса телефон нөмирин / ID жазың\n"
-                    f"Бийкар етиў: /bekor.{extra}"
+                    "Жеткериўши қосыў ушын телефон нөмирин жибериң.\n"
+                    "Үлги: +998901234567\n"
+                    "Бийкар етиў: /bekor."
+                )
+            elif command == "/delcourier":
+                await update.message.reply_text(
+                    "Жеткериўшини алып таслаў ушын оның атын ямаса телефон нөмирин жибериң (+998901234567).\n"
+                    "Бийкар етиў: /bekor."
                 )
             else:
                 await update.message.reply_text(
@@ -736,13 +742,22 @@ class AralBot:
         if command == "/delcourier":
             removed_label = None
             if re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg) and self.store.remove_role(int(raw_arg), "courier"):
-                removed_label = raw_arg
+                u = self.store.user(int(raw_arg))
+                removed_label = u["full_name"] if u and u["full_name"] else raw_arg
                 await self.refresh_commands(context.bot, int(raw_arg))
             if not removed_label:
                 found = self.store.find_user_by_phone(raw_arg)
                 if found and self.store.remove_role(found["user_id"], "courier"):
-                    removed_label = f"{found['full_name'] or found['user_id']} ({found['phone'] or raw_arg})"
+                    removed_label = found["full_name"] or (found["phone"] or raw_arg)
                     await self.refresh_commands(context.bot, found["user_id"])
+            if not removed_label:
+                for uid in self.store.staff_ids("courier"):
+                    u = self.store.user(uid)
+                    if u and u["full_name"] and u["full_name"].strip().lower() == raw_arg.lower():
+                        if self.store.remove_role(uid, "courier"):
+                            removed_label = u["full_name"]
+                            await self.refresh_commands(context.bot, uid)
+                            break
             if not removed_label and self.store.remove_pending_courier(raw_arg):
                 removed_label = raw_arg
             if removed_label:
@@ -753,30 +768,28 @@ class AralBot:
         target = None
         display_label = None
         digits_only = re.sub(r"\D", "", raw_arg)
-        looks_like_phone = raw_arg.startswith("+") or not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg) or (
-            len(digits_only) in (9, 11, 12) and not self.store.user(int(raw_arg))
+        looks_like_phone = (
+            raw_arg.startswith("+")
+            or not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg)
+            or (len(digits_only) in (9, 11, 12) and not self.store.user(int(raw_arg)))
         )
         if command == "/addcourier" and looks_like_phone:
-            found = self.store.find_user_by_phone(raw_arg)
-            if found:
-                target = found["user_id"]
-                display_label = f"{found['full_name'] or target} ({found['phone'] or raw_arg})"
-            else:
-                saved = self.store.add_pending_courier(raw_arg, update.effective_user.id)
-                if saved:
-                    tok = self.store.create_courier_invite(update.effective_user.id)
-                    uname = getattr(context.bot, "username", None)
-                    ref_link = f"https://t.me/{uname}?start=invite_{tok}" if uname else f"/start invite_{tok}"
-                    await update.message.reply_text(
-                        f"⏳ {saved} — жеткериўшилер нәўбетине сақланды!\n\n"
-                        f"🔗 Дәрриў қосыў ушын реферал силтеме (оған жибериң, Start басыўы менен автомат жеткериўши болады):\n{ref_link}"
-                    )
-                    return
-                context.user_data["staff_action"] = command
+            created = self.store.create_courier_invite(update.effective_user.id, raw_arg)
+            if created:
+                tok, formatted_phone = created
+                uname = getattr(context.bot, "username", None)
+                ref_link = f"https://t.me/{uname}?start=invite_{tok}" if uname else f"/start invite_{tok}"
                 await update.message.reply_text(
-                    "Дурыс телефон нөмирин жибериң (мысалы: +998 90 123 45 67 ямаса +7 982 926 92 68)."
+                    f"📲 {formatted_phone} ушын жеткериўши силтемеси таяр:\n\n"
+                    f"{ref_link}\n\n"
+                    f"Усы силтемени {formatted_phone} ийесине жибериң — ол Start басыўы менен автомат жеткериўши болады (алдын ботқа кирген болса да)."
                 )
                 return
+            context.user_data["staff_action"] = command
+            await update.message.reply_text(
+                "Нөмирди дурыс форматта жибериң. Үлги: +998901234567"
+            )
+            return
         if target is None:
             if len(args) != 1 or not re.fullmatch(r"[1-9][0-9]{0,15}", args[0]):
                 context.user_data["staff_action"] = command

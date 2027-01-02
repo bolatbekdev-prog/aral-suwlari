@@ -56,6 +56,8 @@ class DeliveryStore(RouteStore):
             );
             CREATE TABLE IF NOT EXISTS courier_invites (
                 token TEXT PRIMARY KEY,
+                phone TEXT NOT NULL DEFAULT '',
+                phone_tail TEXT NOT NULL DEFAULT '',
                 created_by INTEGER NOT NULL,
                 created_at REAL NOT NULL
             );
@@ -124,6 +126,10 @@ class DeliveryStore(RouteStore):
         """)
 
         self.init_routes()
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(courier_invites)")}
+        for col in ("phone", "phone_tail"):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE courier_invites ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         init_payment_cards(self.db)
         self.recover_stuck_couriers()
 
@@ -324,24 +330,42 @@ class DeliveryStore(RouteStore):
     def dispatch_waiting(self):
         self.dispatch_routes()
 
-    def create_courier_invite(self, admin_id: int) -> str:
+    def create_courier_invite(self, admin_id: int, raw_phone: str = "") -> tuple[str, str] | None:
         import secrets
+        formatted, tail = "", ""
+        if raw_phone:
+            parsed = self.normalize_phone_tail(raw_phone)
+            if not parsed:
+                return None
+            tail, formatted = parsed
         token = secrets.token_urlsafe(8).replace("-", "").replace("_", "")[:12]
         with self.db:
             self.db.execute(
-                "INSERT INTO courier_invites(token, created_by, created_at) VALUES(?,?,?)",
-                (token, admin_id, time.time()),
+                "INSERT INTO courier_invites(token, phone, phone_tail, created_by, created_at) VALUES(?,?,?,?,?)",
+                (token, formatted, tail, admin_id, time.time()),
             )
-        return token
+            if tail:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO pending_couriers(phone_tail, phone, added_by, created_at) VALUES(?,?,?,?)",
+                    (tail, formatted, admin_id, time.time()),
+                )
+        return token, formatted
 
-    def accept_courier_invite(self, user_id: int, token: str) -> bool:
-        row = self.db.execute("SELECT 1 FROM courier_invites WHERE token=?", (token,)).fetchone()
+    def accept_courier_invite(self, user_id: int, token: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM courier_invites WHERE token=?", (token,)).fetchone()
         if not row:
-            return False
+            return None
         with self.db:
             self.db.execute("DELETE FROM courier_invites WHERE token=?", (token,))
+            if row["phone_tail"]:
+                self.db.execute("DELETE FROM pending_couriers WHERE phone_tail=?", (row["phone_tail"],))
+            if row["phone"]:
+                self.db.execute(
+                    "UPDATE users SET phone=? WHERE user_id=? AND NULLIF(phone,'') IS NULL",
+                    (row["phone"], user_id),
+                )
             self.db.execute("INSERT OR IGNORE INTO staff_roles(user_id, role) VALUES(?, 'courier')", (user_id,))
-        return True
+        return {"phone": row["phone"], "created_by": row["created_by"]}
 
     def pending_couriers(self):
         return self.db.execute("SELECT * FROM pending_couriers ORDER BY created_at DESC").fetchall()
