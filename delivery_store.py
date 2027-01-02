@@ -54,6 +54,11 @@ class DeliveryStore(RouteStore):
                 added_by INTEGER NOT NULL,
                 created_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS courier_invites (
+                token TEXT PRIMARY KEY,
+                created_by INTEGER NOT NULL,
+                created_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS removed_admins (user_id INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS staff_roles (
                 user_id INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','courier')),
@@ -319,8 +324,30 @@ class DeliveryStore(RouteStore):
     def dispatch_waiting(self):
         self.dispatch_routes()
 
+    def create_courier_invite(self, admin_id: int) -> str:
+        import secrets
+        token = secrets.token_urlsafe(8).replace("-", "").replace("_", "")[:12]
+        with self.db:
+            self.db.execute(
+                "INSERT INTO courier_invites(token, created_by, created_at) VALUES(?,?,?)",
+                (token, admin_id, time.time()),
+            )
+        return token
+
+    def accept_courier_invite(self, user_id: int, token: str) -> bool:
+        row = self.db.execute("SELECT 1 FROM courier_invites WHERE token=?", (token,)).fetchone()
+        if not row:
+            return False
+        with self.db:
+            self.db.execute("DELETE FROM courier_invites WHERE token=?", (token,))
+            self.db.execute("INSERT OR IGNORE INTO staff_roles(user_id, role) VALUES(?, 'courier')", (user_id,))
+        return True
+
+    def pending_couriers(self):
+        return self.db.execute("SELECT * FROM pending_couriers ORDER BY created_at DESC").fetchall()
+
     def claim_order(self, order_id, courier_id):
-        """Single winner across Mini App and Telegram, preserving delivery capacity checks."""
+        """Accept any unassigned non-cancelled order at any time without time/load blocks."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             if not self.has_role(courier_id,'courier') or self.delivery(order_id):
@@ -329,13 +356,14 @@ class DeliveryStore(RouteStore):
             nominee=self.db.execute("SELECT courier FROM order_nominees WHERE order_id=?",(order_id,)).fetchone()
             if self.cancelled(order_id) or (nominee and nominee[0]!=courier_id) or not order or order['user_id']==courier_id:
                 return False
-            self.db.execute('INSERT OR IGNORE INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)',
+            self.db.execute('DELETE FROM courier_offers WHERE order_id=? OR uid=?', (order_id, courier_id))
+            self.db.execute('INSERT INTO courier_offers(order_id,uid,expires) VALUES(?,?,?)',
                             (order_id,courier_id,time.time()+3153600000))
             offer=self.db.execute('SELECT id FROM courier_offers WHERE order_id=? AND uid=?',(order_id,courier_id)).fetchone()
             if not offer:
                 return False
-            entry=self.db.execute('SELECT * FROM courier_offers WHERE id=?',(offer['id'],)).fetchone()
-            return self.confirm_offer(entry)
+            offer_id = offer['id']
+        return self.assign_delivery(order_id, courier_id, connect_chat=True, offer_id=offer_id)
 
     def admin_assign_order(self, order_id: int, courier_id: int, admin_id: int) -> bool:
         order = self.order(order_id)

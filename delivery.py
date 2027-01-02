@@ -327,7 +327,7 @@ class DeliveryService:
                 except TelegramError:
                     pass
                 return True
-            taken=match[1]=="take" and self.store.confirm_offer(offer)
+            taken = match[1] == "take" and (self.store.confirm_offer(offer) or self.store.claim_order(offer["order_id"], uid))
             if not taken:
                 self.store.dismiss_offer(offer)
             label="✅ Қабыл етилди." if taken else "Усыныс жабылды."

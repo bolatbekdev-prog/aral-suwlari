@@ -166,12 +166,7 @@ class RouteStore:
     def confirm_offer(self,offer):
         uid=offer["uid"]
         order=self.order(offer["order_id"])
-        now=time.time()
-        slot=order["slot"] or "now"
-        prior_day = order_is_from_prior_day(order["created_at"],now)
-        if slot!="now" and not prior_day and (not in_window(slot,now) or not self.db.execute(
-                "SELECT 1 FROM presence WHERE order_id=? AND observed>=? AND expiry>?",
-                (order["id"],now-120,now)).fetchone()):
+        if not order or self.cancelled(order["id"]):
             return False
         return self.assign_delivery(order["id"],uid,connect_chat=True,offer_id=offer["id"],
                                     route_ml=int(Decimal(order["liters"] or "0")*1000))

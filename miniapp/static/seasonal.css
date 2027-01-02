@@ -243,7 +243,11 @@ button,.secondary,.primary,select{min-height:48px}input,select,textarea{font-siz
 .order-hero-fg .simple-order{margin-bottom:0}
 .order-hero-fg .simple-box,.order-hero-fg .simple-total{background:linear-gradient(145deg,#082540ad,#061b30c4);border:1px solid #b6e5ff50;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .order-hero-fg .simple-box.has-items{border-color:#66e6bb;box-shadow:0 0 0 1px #66e6bb55}
-.own-container-wrap{padding-top:10px;border-top:1px solid var(--line);display:grid;gap:6px}
+.own-container-wrap{padding-top:12px;border-top:1px solid var(--line);display:grid;gap:10px}
 .own-container-wrap[hidden]{display:none}
+.own-type-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.own-type-btn{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:14px;border:1px solid #9dd7f540;background:#0a2c49cc;color:#e8f6ff;font-size:13px;font-weight:600;text-align:left;min-height:54px;transition:border-color .15s,background .15s}
+.own-type-btn img{width:32px;height:40px;object-fit:contain;flex-shrink:0}
+.own-type-btn.selected{border:2px solid #66e6bb;background:#0f3d56eb;box-shadow:0 0 0 1px #66e6bb44}
 .own-container-label{font-size:13px;font-weight:600;color:var(--ice)}
 .own-container-wrap input{margin-top:0;min-height:44px;padding:10px 12px;font-size:15px}

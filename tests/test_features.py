@@ -46,7 +46,7 @@ class FeatureIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([p["media"] for p in album["media"]], ["bottle-0", "bottle-1"])
             keyboard = self.sent_to(uid)[-1]["reply_markup"]["inline_keyboard"]
             self.assertEqual([row[0]["text"] for row in keyboard[:2]],
-                             ["1-сүўрет · Тутқалы баклашка · 68 000 сум", "2-сүўрет · Тутқасыз баклашка · 48 000 сум"])
+                             ["1-сүўрет · Тутқалы баклашка · 70 000 сум", "2-сүўрет · Тутқасыз баклашка · 50 000 сум"])
             data = keyboard[1][0]["callback_data"]
             await self.callback(data, user_id=uid, chat_id=uid)
             await self.callback(data, user_id=uid, chat_id=uid)

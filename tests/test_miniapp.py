@@ -55,8 +55,8 @@ class MiniAppTests(unittest.TestCase):
     def test_exchange_and_partial_bottle_purchase(self):
         # User 1 was entered by hand in setUp and has no recorded bottle purchases.
         for index, (liters, total, option, new, expected) in enumerate([
-            (20, 1, 0, 0, 8000), (40, 2, 0, 0, 16000), (60, 3, 0, 0, 24000),
-            (60, 3, 1, 1, 84000), (60, 3, 2, 2, 104000), (25, 2, 0, 0, 10000),
+            (20, 1, 0, 0, 10000), (40, 2, 0, 0, 20000), (60, 3, 0, 0, 30000),
+            (60, 3, 1, 1, 90000), (60, 3, 2, 2, 110000), (25, 2, 0, 0, 12500),
         ]):
             request = dict(self.order, liters=liters, quantity=1, total_bottles=total,
                            bottle=option, bottle_count=new, request_id=f'exchange-request-{index}')
@@ -70,7 +70,7 @@ class MiniAppTests(unittest.TestCase):
 
     def test_independent_water_and_new_bottles(self):
         for index, (liters, pair, total) in enumerate([
-            (60, [0, 0], 24000), (20, [1, 0], 60000),
+            (60, [0, 0], 30000), (20, [1, 0], 60000),
             (20, [0, 1], 40000), (40, [0, 2], 80000), (20, [2, 1], 160000),
         ]):
             body = dict(self.order, liters=liters, quantity=1, new_bottles=pair,
@@ -111,7 +111,7 @@ class MiniAppTests(unittest.TestCase):
             return self.call(f'/api/orders/{oid}/{action}',body or {},uid=uid)[0]
         self.assertEqual(self.call('/api/orders',dict(self.order,liters=19,quantity=1))[0],400)
         first=place(1,20,2,1)
-        self.assertEqual(records()[first]['water_cost']+records()[first]['bottle_cost'],48000)
+        self.assertEqual(records()[first]['water_cost']+records()[first]['bottle_cost'],50000)
         for a in ('accept','arrive','deliver'): self.assertEqual(action(first,a,3),200)
         second=place(2,80,1,4)
         self.assertEqual(records()[second]['bottle_cost'],240000)
@@ -121,7 +121,7 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(self.call('/api/me')[1]['purchased'],5)
         third=place(3,21,0,0)
         self.assertEqual(records()[third]['bottle_cost'],0)
-        self.assertEqual(records()[third]['water_cost'],8400)
+        self.assertEqual(records()[third]['water_cost'],10500)
         self.assertEqual(action(third,'assign',2,{'courier_id':4}),200)
         self.assertEqual(action(third,'accept',3),409)
         self.assertEqual(records()[third]['courier_id'],4)

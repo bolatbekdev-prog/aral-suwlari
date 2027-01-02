@@ -68,10 +68,10 @@ class UpgradeScenariosTest(unittest.TestCase):
         oid_plain2 = self.place("req-pln-000000004", 40, 0, 2)
         oid_mix = self.place("req-mix-000000003", 60, 1, 1)
         orders = {o["id"]: o for o in self.app.api(self.store, {"id": 1}, "GET", "/api/orders", {"view": "admin"}, {})["orders"]}
-        self.assertEqual(orders[oid_own]["water_cost"] + orders[oid_own]["bottle_cost"], 16000)
+        self.assertEqual(orders[oid_own]["water_cost"] + orders[oid_own]["bottle_cost"], 20000)
         self.assertEqual(orders[oid_new]["water_cost"] + orders[oid_new]["bottle_cost"], 60000)
         self.assertEqual(orders[oid_plain2]["water_cost"] + orders[oid_plain2]["bottle_cost"], 80000)
-        self.assertEqual(orders[oid_mix]["water_cost"] + orders[oid_mix]["bottle_cost"], 108000)
+        self.assertEqual(orders[oid_mix]["water_cost"] + orders[oid_mix]["bottle_cost"], 110000)
 
     def test_courier_and_admin_both_see_customer_phone(self):
         oid = self.place("req-sec-000000001", 20, 0, 0)
@@ -126,7 +126,7 @@ class UpgradeScenariosTest(unittest.TestCase):
         day = datetime.now(LOCAL).replace(hour=0, minute=0, second=0, microsecond=0)
         book = load_workbook(workbook(self.store, None, day, day + timedelta(days=1)), data_only=False)
         self.assertEqual(book["Улыўма"].cell(book["Улыўма"].max_row, 3).value, 1)
-        self.assertEqual(book["Буйыртпалар"]["H2"].value, 16000)
+        self.assertEqual(book["Буйыртпалар"]["H2"].value, 20000)
 
 
 if __name__ == "__main__":

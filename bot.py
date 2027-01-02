@@ -99,7 +99,7 @@ def parse_liters(text):
     # Telegram can keep a previous reply keyboard open across a deployment.
     if text and text.endswith(" so‘m"):
         text = text.removesuffix(" so‘m").replace(" litr · ", " литр · ") + " сум"
-    if text in ("10 литр · 4 000 сум", "19 литр · 7 600 сум", "20 литр · 8 000 сум"):
+    if text in ("10 литр · 4 000 сум", "19 литр · 7 600 сум", "20 литр · 8 000 сум", "20 литр · 10 000 сум"):
         text = text.split()[0]
     match = re.fullmatch(r"([0-9]{1,6}(?:[.,][0-9]{1,3})?)\s*(?:литр|л|litr|l)?", (text or "").strip(), re.I)
     if not match:
@@ -573,6 +573,18 @@ class AralBot:
         self.store.revive_notifications(user.id, self.settings.admin_id)
         self.store.revive_delivery_events(user.id)
         start_arg = (context.args or [None])[0]
+        invite_match = re.fullmatch(r"invite_([A-Za-z0-9]{6,24})", start_arg or "")
+        if invite_match and not self.is_admin(user.id):
+            if self.store.accept_courier_invite(user.id, invite_match[1]):
+                self.store.cancel_draft(user.id)
+                await self.refresh_commands(context.bot, user.id)
+                await update.message.reply_text(
+                    "✅ Сиз жеткериўши сыпатында қосылдыңыз!",
+                    reply_markup=self.menu(user.id),
+                )
+                if self.app_url:
+                    await self.app_panel(update)
+                return
         if start_arg == "kuryer" and not self.is_staff(user.id):
             await update.message.reply_text(
                 "🚚 Жеткериўши сыпатында дизимнен өтиў ушын төмендеги түймени басып телефон нөмириңизди жибериң:",
@@ -689,7 +701,10 @@ class AralBot:
     async def staff_action(self, update, context, command, args):
         context.user_data.pop("staff_action", None)
         if command == "/couriers":
-            lines = [label for _, label in self.delivery.courier_choices()] or ["Жеткериўши жоқ. /kuryer_qoshish ID"]
+            lines = [label for _, label in self.delivery.courier_choices()]
+            for p in self.store.pending_couriers():
+                lines.append(f"⏳ Күтиўде · {p['phone']}")
+            lines = lines or ["Жеткериўши жоқ. /kuryer_qoshish"]
             for start in range(0, len(lines), 25):
                 await update.message.reply_text("\n".join(lines[start:start+25]))
             return
@@ -698,12 +713,18 @@ class AralBot:
             role = "Админ" if command.endswith("admin") else "Жеткериўши"
             verb = "қосыў" if command.startswith("/add") else "алып таслаў"
             if command.endswith("courier"):
+                extra = ""
+                if command == "/addcourier":
+                    tok = self.store.create_courier_invite(update.effective_user.id)
+                    uname = getattr(context.bot, "username", None)
+                    ref_link = f"https://t.me/{uname}?start=invite_{tok}" if uname else f"/start invite_{tok}"
+                    extra = f"\n\n🔗 Реферал силтеме (қәлеген адам усы силтемеден кирип Start басса, дәрриў жеткериўши болады):\n{ref_link}"
                 await update.message.reply_text(
                     f"{role} {verb} ушын оның:\n"
                     "• контактын жибериң (📎 → Контакт)\n"
                     "• ямаса қәлеген хабарын forward (узатыў) қылың\n"
                     "• ямаса телефон нөмирин / ID жазың\n"
-                    "Бийкар етиў: /bekor."
+                    f"Бийкар етиў: /bekor.{extra}"
                 )
             else:
                 await update.message.reply_text(
@@ -712,26 +733,44 @@ class AralBot:
                 )
             return
         raw_arg = " ".join(args).strip()
+        if command == "/delcourier":
+            removed_label = None
+            if re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg) and self.store.remove_role(int(raw_arg), "courier"):
+                removed_label = raw_arg
+                await self.refresh_commands(context.bot, int(raw_arg))
+            if not removed_label:
+                found = self.store.find_user_by_phone(raw_arg)
+                if found and self.store.remove_role(found["user_id"], "courier"):
+                    removed_label = f"{found['full_name'] or found['user_id']} ({found['phone'] or raw_arg})"
+                    await self.refresh_commands(context.bot, found["user_id"])
+            if not removed_label and self.store.remove_pending_courier(raw_arg):
+                removed_label = raw_arg
+            if removed_label:
+                await update.message.reply_text(f"✅ {removed_label} — жеткериўши дизиминен алынды.")
+            else:
+                await update.message.reply_text("Бул пайдаланыўшы усы ролде жоқ.")
+            return
         target = None
         display_label = None
-        if command.endswith("courier") and (raw_arg.startswith("+") or not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg) or len(re.sub(r"\D", "", raw_arg)) in (9, 12)):
+        digits_only = re.sub(r"\D", "", raw_arg)
+        looks_like_phone = raw_arg.startswith("+") or not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg) or (
+            len(digits_only) in (9, 11, 12) and not self.store.user(int(raw_arg))
+        )
+        if command == "/addcourier" and looks_like_phone:
             found = self.store.find_user_by_phone(raw_arg)
             if found:
                 target = found["user_id"]
                 display_label = f"{found['full_name'] or target} ({found['phone'] or raw_arg})"
-            elif not re.fullmatch(r"[1-9][0-9]{0,15}", raw_arg):
-                if command == "/addcourier":
-                    saved = self.store.add_pending_courier(raw_arg, update.effective_user.id)
-                    if saved:
-                        uname = getattr(context.bot, "username", None)
-                        invite = f"https://t.me/{uname}?start=kuryer" if uname else "/start kuryer"
-                        await update.message.reply_text(
-                            f"⏳ {saved} — жеткериўшилер нәўбетине сақланды!\n\n"
-                            f"Усы силтемени жеткериўшиге жибериң (ол басып телефон нөмирин жиберсе, автомат жеткериўши болады):\n{invite}"
-                        )
-                        return
-                elif command == "/delcourier" and self.store.remove_pending_courier(raw_arg):
-                    await update.message.reply_text(f"✅ {raw_arg} — күтиў дизиминен алынды.")
+            else:
+                saved = self.store.add_pending_courier(raw_arg, update.effective_user.id)
+                if saved:
+                    tok = self.store.create_courier_invite(update.effective_user.id)
+                    uname = getattr(context.bot, "username", None)
+                    ref_link = f"https://t.me/{uname}?start=invite_{tok}" if uname else f"/start invite_{tok}"
+                    await update.message.reply_text(
+                        f"⏳ {saved} — жеткериўшилер нәўбетине сақланды!\n\n"
+                        f"🔗 Дәрриў қосыў ушын реферал силтеме (оған жибериң, Start басыўы менен автомат жеткериўши болады):\n{ref_link}"
+                    )
                     return
                 context.user_data["staff_action"] = command
                 await update.message.reply_text(
@@ -1203,7 +1242,7 @@ class AralBot:
                 self.store.set_liters(user.id, liters)
                 await self.show_bottles(message, self.store.draft(user.id))
             else:
-                await message.reply_text("Неше литр суў керек? Кеминде 20 литр (8 000 сум).", reply_markup=liters_keyboard())
+                await message.reply_text("Неше литр суў керек? Кеминде 20 литр (10 000 сум).", reply_markup=liters_keyboard())
             return
         if context.user_data.get("awaiting_own_container") and draft and draft["checkout_phone"] and draft["liters"] and message.text and not button:
             desc = message.text.strip()[:120]
@@ -1302,8 +1341,8 @@ class AralBot:
         cancelled = match[3] == "cancel"
         if not cancelled and float(draft["liters"])<20:
             self.store.set_liters(user.id,None)
-            await query.answer("Кеминде 20 литр (8 000 сум).",show_alert=True)
-            await query.message.reply_text("Кеминде 20 литр (8 000 сум).",reply_markup=liters_keyboard())
+            await query.answer("Кеминде 20 литр (10 000 сум).",show_alert=True)
+            await query.message.reply_text("Кеминде 20 литр (10 000 сум).",reply_markup=liters_keyboard())
             return
         if cancelled:
             self.store.cancel_draft(user.id)

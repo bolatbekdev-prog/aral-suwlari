@@ -5,7 +5,7 @@ import time
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 
 CARD_DETAILS = os.environ.get("CARD_DETAILS", "9860 0609 0486 2285 · Filatov Raxim").strip()
-WATER_RATE = 400
+WATER_RATE = 500
 BOTTLE_PRICES = (0, 60000, 40000)
 MIN_LITERS = 20
 if " · " in CARD_DETAILS:
